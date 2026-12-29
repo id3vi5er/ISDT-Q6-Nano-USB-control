@@ -734,9 +734,12 @@ static void tests() {
     expect(first.hasCurrent && first.input == 4752 && first.isolated());
     parse(Op::Cells, hex("e506204e660800004c3d66080000640f690f5a0f620f00000000"), first);
     expect(first.input == 20000 && first.current == 2150 && first.pack == 15692 && first.cells[3] == 3938);
-    parseMeter(hex("b751360204384a543d9af7ffff"), first);
-    expect(first.input == 19000 && first.pack == 15700 && first.current == -2150);
-    rejects([&] { parseMeter(hex("b751360203384a543d9af7ffff"), first); });
+    expect(!first.temperature);
+    parseMeter(hex("b751360204384a543d9af7ffff20"), first);
+    expect(first.input == 19000 && first.pack == 15700 && first.current == -2150 && first.temperature == 32);
+    parseMeter(hex("b751360204384a543d9af7fffff9"), first);
+    expect(first.temperature == -7);
+    rejects([&] { parseMeter(hex("b751360203384a543d9af7ffff20"), first); });
     // Direct control requests and replies
     expect(command(Act::Status) == hex("b651360200000000000000000000"));
     expect(command(Act::Set, 170, {3, 0, 0, 12000, 1000}, true) == hex("b651360201aa03000001e803e02e"));

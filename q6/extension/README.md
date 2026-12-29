@@ -35,7 +35,7 @@ Run `./Q6-Control` and choose **Control**, or run `./Q6-Control --program`. **Pr
 - **DC Power**: type a voltage (2.0 to 30.0 V) and current limit (0.2 to 5.0 A) and press Enter or **Set**. **Turn on** switches the output on with those values. While it is on, Enter or **Set** changes it live, at 5 V per second.
 - **Charge, Discharge, Storage**: choose type, cells, target and current. **Set** stores them without starting. **Start** asks for confirmation, then starts.
 - **Turn off** / **Stop** works at any time, also for tasks started on the charger. The charger's own keys keep working.
-- The bottom panel shows measured output voltage and current and the input voltage, about twice a second.
+- The bottom panel shows measured output voltage and current and the input voltage, about twice a second. On a Q6nano it also shows the temperature inside the charger.
 - Closing the window while the output is on asks whether to turn it off. If USB is unplugged or the app crashes, the output **stays on**. The firmware has no USB watchdog.
 
 DC Power needs the balance lead unplugged. The app warns if it already measures 1 V or more at the output.
@@ -75,7 +75,7 @@ Packages of one model are refused by the other.
 
 The Q6nano image uses SRAM up to `0x2000946C`. The mailbox is in the same 1 KB, so that memory exists in any chip this firmware runs on.
 
-Action 4 exists only here, because the stock query for the current (`E4`) beeps. The reply has 13 bytes: `B7 51 36 02 04`, input voltage 5, output voltage 7, signed 32-bit current 9.
+Action 4 exists only here, because the stock query for the current (`E4`) beeps. The reply has 14 bytes: `B7 51 36 02 04`, input voltage 5, output voltage 7, signed 32-bit current 9, signed temperature inside the charger in °C 13.
 
 ## How it works
 

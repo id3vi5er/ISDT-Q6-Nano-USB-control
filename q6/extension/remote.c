@@ -290,16 +290,19 @@ int remote_usb(Frame *f) {
     }
 #ifdef AT_meter
     // The Q6nano has no silent query for the current. The Q6nanoB has one, DE 00.
+    // Its stock query for the temperature (22) also switches the charger to a factory mode.
     if (action == METER) {
         lock();
         unsigned input = U32(AT_meter), output = U32(AT_meter + 4), current = U32(AT_meter + 12);
+        unsigned celsius = U8(AT_meter + 92);
         unlock();
         p[0] = 0xb7;
         put16(p + 5, input);
         put16(p + 7, output);
         put16(p + 9, current);
         put16(p + 11, current >> 16);
-        f->length = 13;
+        p[13] = celsius;
+        f->length = 14;
         return 1;
     }
 #endif

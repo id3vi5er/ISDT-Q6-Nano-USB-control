@@ -95,7 +95,8 @@ class Program : public QWidget {
                                     : QString("Output   %1 V   ·   %2 A        Input   %3 V")
                                           .arg(reading.pack / 1000., 0, 'f', 2)
                                           .arg(reading.current / 1000., 0, 'f', 2)
-                                          .arg(reading.input / 1000., 0, 'f', 2));
+                                          .arg(reading.input / 1000., 0, 'f', 2) +
+                                          (reading.temperature ? QString("        %1 °C").arg(*reading.temperature) : ""));
         for (int i = 0; i < 3; i++) {
             const auto &m = catalog[lastBattery.chemistry][i];
             modes[i]->setText(Plan::task(i) + "\n" +

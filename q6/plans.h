@@ -64,10 +64,11 @@ inline Bytes programTable(int chemistry) {
 }
 // The Q6nano's stock query for the current beeps, so its patch has a silent one.
 inline void parseMeter(const Bytes &p, Reading &r) {
-    require(p.size() == 13 && p.startsWith(hex("b751360204")), "Unexpected measurements.");
+    require(p.size() == 14 && p.startsWith(hex("b751360204")), "Unexpected measurements.");
     r.input = word(p, 5);
     r.pack = word(p, 7);
     r.current = int(dword(p, 9));
+    r.temperature = qint8(byte(p, 13));
     r.hasCurrent = true;
 }
 

@@ -96,6 +96,7 @@ struct Reading {
     int pack = 0, current = 0, input = 0, sense = 0;
     quint32 elapsed = 0;
     std::array<int, 6> cells{};
+    std::optional<int> temperature; // inside the charger in °C, only from the patched Q6nano
     bool snapshotIdle = false;
     // The first Q6 Nano (model Q6nano, other processor) has no live task query. It gives voltages at any
     // time, but current only together with the cells, and no task time.

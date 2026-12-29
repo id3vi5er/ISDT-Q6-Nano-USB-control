@@ -41,10 +41,12 @@ def boot_and_messages(new):
             q.fn("get_target", 0, chem, m) & 0xffff, q.fn("get_current", 0, m))) + (24000, 5000)
     if "meter" in q.t.data:  # the same values as the stock query E4, which beeps
         for i, v in ((0, 19000), (4, 15700), (12, 2150)): q.p(q.t.data["meter"] + i, v, "i")
-        assert q.exchange(b"\xb6Q6\x02\x04" + bytes(9)) == b"\xb7Q6\x02\x04" + pack("<HHi", 19000, 15700, 2150)
+        q.p(q.t.data["meter"] + 92, 41, "b")
+        assert q.exchange(b"\xb6Q6\x02\x04" + bytes(9)) == b"\xb7Q6\x02\x04" + pack("<HHib", 19000, 15700, 2150, 41)
         assert unpack("<HiH", q.exchange(b"\xe4")[2:10]) == (19000, 2150, 15700)
         q.p(q.t.data["meter"] + 12, -2150, "i")
-        assert unpack("<i", q.exchange(b"\xb6Q6\x02\x04" + bytes(9))[9:]) == (-2150,)
+        q.p(q.t.data["meter"] + 92, -7, "b")
+        assert unpack("<ib", q.exchange(b"\xb6Q6\x02\x04" + bytes(9))[9:]) == (-2150, -7)
     q.gui(20)
     assert q.page() == (11, 0) and not q.power
 
