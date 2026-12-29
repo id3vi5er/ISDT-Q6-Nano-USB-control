@@ -66,7 +66,7 @@ Try it without a charger: `./Q6-Control --lab-battery` opens the lab with a simu
 The first Q6 Nano reports the model `Q6nano`. Its processor is a GigaDevice GD32F103 in a 64-pin package, as marked on the chip of one charger. It is STM32F103-compatible. ISDT compiled both firmware images from the same source code. The routines the patch needs are instruction for instruction the same in both, only placed elsewhere. So `remote.c` is shared, and `targets.py` holds the addresses for each model.
 
 > [!WARNING]
-> **Little tested on a real Q6nano.** It runs on one charger (hardware 1.0.0.1, bootloader 1.1.0.0, firmware 1.1.0.12). Done there: uploading the stock package, the rescue key alone and the full patch, entering the update mode with the rescue key, uploading from there, reading values, and switching the empty DC output to 5 V and off again. Not done: any load, live changes, charging, discharging. If a patched image crashes before it checks the rescue key, SWD is needed. There is no ready-made package.
+> **Little tested on a real Q6nano.** It runs on one charger (hardware 1.0.0.1, bootloader 1.1.0.0, firmware 1.1.0.12). Done there: uploading the stock package, the rescue key alone and the full patch, entering the update mode with the rescue key, uploading from there, reading values, switching the empty DC output to 5 V and off again, and discharging a single cell at 0.2 A for some seconds. Not done: whole programs, higher currents, live changes, charging. If a patched image crashes before it checks the rescue key, SWD is needed. There is no ready-made package.
 
 1. Download [ISDT's firmware](https://www.isdt.co/down/firmwares/q6_nano/Firmware.fwd) and save it as `firmware/Q6nano-v1.1.0.12.fwd`.
 2. Build and test it.
@@ -159,7 +159,7 @@ Packages built before December 29, 2026, also the released Q6nanoB one, handle t
 - Refused or turned off from the PC, it opens a menu that was never built. The emulator crashes there.
 - The battery test with a single lithium cell and no balance lead runs into this in its second step.
 
-Answer the question with the charger's keys, or plug in the balance lead, then it does not ask. The corrected patch closes the question itself, as the keys do. `test_remote.py` covers it. One Q6nano runs the earlier package with only this correction added. The question itself has not been tried there yet.
+Answer the question with the charger's keys, or plug in the balance lead, then it does not ask. The corrected patch closes the question itself, as the keys do. `test_remote.py` covers it. It was also tried on one Q6nano, with the earlier package plus only this correction and a single lithium cell without a balance lead: four discharges started in a row at 0.2 A, three accepted and one refused from the PC. The saved settings stayed the same and the right page came back each time.
 
 ### Safety checks
 

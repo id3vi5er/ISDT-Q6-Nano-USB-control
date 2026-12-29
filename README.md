@@ -13,10 +13,10 @@ It consists of a small patch for the charger's firmware, a desktop app, a firmwa
 
 Only model `Q6nanoB` (sold as Q6 Nano) with firmware 1.2.0.11. The uploader refuses other models and the app refuses other versions. So far it has been used on one charger, with hardware 1.0.0.2 and bootloader 1.0.0.1.
 
-The first Q6 Nano, model `Q6nano` with firmware 1.1.0.12, has a different processor. The dashboard works with its stock firmware. A port of the patch passes the same tests in the emulator and runs on one charger. There it has only switched the DC output **without a load**. Loads and batteries are untested. See [Q6nano](q6/extension/README.md#q6nano). `./flash-firmware.py info` shows which model you have.
+The first Q6 Nano, model `Q6nano` with firmware 1.1.0.12, has a different processor. The dashboard works with its stock firmware. A port of the patch passes the same tests in the emulator and runs on one charger. There it has switched the DC output **without a load** and discharged a single cell for a few seconds. Charging, whole programs and other loads are untested. See [Q6nano](q6/extension/README.md#q6nano). `./flash-firmware.py info` shows which model you have.
 
 > [!IMPORTANT]
-> **Packages built before December 29, 2026 have a fault, also the released `Q6nanoB-v1.2.0.11-usb2.fwd`.** If something already ran since power-on and you then start a lithium battery without its balance lead, the charger asks a question. Accepting it from the PC also resets the charger's saved settings, and refusing it opens a wrong menu. Answer that question on the charger itself, or plug in the balance lead, then it does not ask. The source here is corrected. The correction passes the tests in the emulator. One Q6nano runs it, but the question itself has not been tried there yet.
+> **Packages built before December 29, 2026 have a fault, also the released `Q6nanoB-v1.2.0.11-usb2.fwd`.** If something already ran since power-on and you then start a lithium battery without its balance lead, the charger asks a question. Accepting it from the PC also resets the charger's saved settings, and refusing it opens a wrong menu. Answer that question on the charger itself, or plug in the balance lead, then it does not ask. The source here is corrected. The correction passes the tests in the emulator. On one Q6nano it also worked with a real single lithium cell.
 
 ## Install
 
