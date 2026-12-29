@@ -49,7 +49,7 @@ The app covers up to six cells and a subset of the menu, based on [ISDT's batter
 The first Q6 Nano reports the model `Q6nano`. Its processor is a GigaDevice GD32F103 in a 64-pin package, as marked on the chip of one charger. It is STM32F103-compatible. ISDT compiled both firmware images from the same source code. The routines the patch needs are instruction for instruction the same in both, only placed elsewhere. So `remote.c` is shared, and `targets.py` holds the addresses for each model.
 
 > [!WARNING]
-> **This port has never run on a real charger.** It has only been tested in the emulator, against firmware 1.1.0.12. The bootloader and the power stage are not emulated. If the patched image does not start, USB recovery may be impossible and SWD is needed. There is no ready-made package for this reason.
+> **Little tested on a real Q6nano.** It runs on one charger (hardware 1.0.0.1, bootloader 1.1.0.0, firmware 1.1.0.12). Done there: uploading the stock package, the rescue key alone and the full patch, entering the update mode with the rescue key, reading values, and switching the empty DC output to 5 V and off again. Not done: an upload after entering with the rescue key, any load, live changes, charging, discharging. If a patched image crashes before it checks the rescue key, SWD is needed. There is no ready-made package.
 
 1. Download [ISDT's firmware](https://www.isdt.co/down/firmwares/q6_nano/Firmware.fwd) and save it as `firmware/Q6nano-v1.1.0.12.fwd`.
 2. Build and test it.
@@ -62,6 +62,26 @@ The first Q6 Nano reports the model `Q6nano`. Its processor is a GigaDevice GD32
 
 Packages of one model are refused by the other.
 
+### Rescue key
+
+Hold **both keys** while plugging in, and the charger enters its update mode and shows "Updating..." instead of starting. From there `flash-firmware.py flash` should be able to write the stock package, even if the rest of the firmware no longer works. An upload that starts from this state has not been tried on a charger yet, all uploads so far started from running firmware. Unplug it and plug it in again without the keys to leave.
+
+Only the patched Q6nano image has this. ISDT documents no such key, and holding the keys did nothing with the stock firmware of one charger. The check runs right after the ports are set up, before the display, USB, the power stage and any code of the USB control. It uses the stock routines, including the one behind the update command `F0 AC`. Both keys must read as pressed 65,535 times in a row, some tens of milliseconds. It changes 36 bytes in all: the call at `0x0801C180`, and 34 bytes of code at `0x0803CD10` in unused filler.
+
+To try the key first, build the stock firmware with nothing but the key, pack it and flash it. This is how it was tried on the first charger.
+
+```bash
+python3 q6/extension/build.py Q6nano --rescue-only
+python3 q6/extension/test_rescue.py
+./flash-firmware.py pack q6/extension/Q6nano-rescue-lab.bin firmware/Q6nano-v1.1.0.12-rescue.fwd
+```
+
+It cannot help if the crash comes earlier, or if the bootloader itself is damaged.
+
+The bootloader answers `00` and `E0` just like the firmware. A Q6nano that does not answer `06 00` is in update mode.
+
+The DC output needs the power supply. With USB power alone (4.75 V at the input) the charger refused to start and showed its own message, and the output stayed at 0 V.
+
 | | Q6nanoB | Q6nano |
 |---|---|---|
 | Firmware | 1.2.0.11 | 1.1.0.12 |
@@ -71,6 +91,7 @@ Packages of one model are refused by the other.
 | Create the display task | `0x1A094` | `0x0801C234` |
 | Unknown USB command | `0x1DA7A` | `0x08020D7A` |
 | Read a key | `0x267B2` | `0x0802681C` |
+| Rescue key | none | `0x0801C180`, code at `0x0803CD10` |
 | Mailbox | `0x1FFFF000` | `0x20009780` |
 
 The Q6nano image uses SRAM up to `0x2000946C`. The mailbox is in the same 1 KB, so that memory exists in any chip this firmware runs on.
@@ -128,7 +149,8 @@ Table reply, 23 bytes: action echoed at 4, saved chemistry 5, saved cells 6, the
 
 - `emulate.py` cold-boots the whole image and runs the charger's real display task and USB code. The power stage, clock and display bus are simulated. `--screens DIR` saves pictures of the display.
 - `test_remote.py` covers every value limit, DC on and off from all pages, live changes, battery starts with and without a balance lead, late and repeated requests, failed starts, stack use, and random key sessions that must match the stock image exactly.
-- Both take the model as an optional first argument, for example `emulate.py Q6nano`. Without it they use the Q6nanoB.
+- `test_rescue.py` boots the Q6nano image with real key levels. Without both keys, every hardware access and all memory must match the image without the rescue key. With both keys it must reach the update mode, also with crashes and junk placed in later code.
+- `emulate.py` and `test_remote.py` take the model as an optional first argument, for example `emulate.py Q6nano`. Without it they use the Q6nanoB.
 - `./Q6-Control --lab-test` clicks through the real window against the emulated charger.
 
 Not covered: the real power stage and its reaction to live changes, the bootloader, real BattGo batteries and long-term behavior.

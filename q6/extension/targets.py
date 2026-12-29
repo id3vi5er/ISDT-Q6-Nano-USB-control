@@ -19,7 +19,7 @@ Q6NANOB = SimpleNamespace(
               displayed=0x1fff952c, menu=0x1fffbf64, menu_open=0x1fff9480, menu_state=0x1fff9484,
               panel=0x1fffc37c, task=0x1fffc994, dc=0x1fffc970),
     # Used by the emulator only
-    goto=0x26618, sleep=0x19e78, gui=0x2674a, gui_sleep=0x267a2, usb_init=0x1d748, usb_task=0x1da9a,
+    rescue=None, goto=0x26618, sleep=0x19e78, gui=0x2674a, gui_sleep=0x267a2, usb_init=0x1d748, usb_task=0x1da9a,
     scheduler=0x257ae, init=(0x1a0c0, 0x1a0ca, 0x1fffade4 + 512), trap=0x2589c,
     no_lead=0x1853c, cells=0x184e2, smart=0x184a4, smart2=0x184aa, saved=0x1b6a0,
     key=0x1fffc9b4, battgo=0x1fffb984, control=0x1fffca52, failure=0x1fffa6f4, power=0x1fff94f8,
@@ -36,6 +36,10 @@ Q6NANO = SimpleNamespace(
               start_task=0x08025b28, set_cells=0x080208be, set_current=0x08020746, set_target=0x080207e2,
               read_key=0x0802114a, get_target=0x0801b95c, get_current=0x08020674,
               dc_page=0x0802e5e3, task_page=0x08025b55),
+    # Rescue key: replaced call, its original bytes, place for the code. The packed start values end at
+    # 0x0803cd03, the rest of the stock image up to its end is unused filler.
+    rescue=(0x0801c180, "03f008fa", 0x0803cd10),
+    rescue_code=dict(port_setup=0x0801f594, left_released=0x0801f580, right_released=0x0801f58a, update_mode=0x0801e920),
     # The image uses SRAM up to 0x2000946c. The mailbox lies in the same 1 KB, so that memory exists.
     data=dict(mailbox=0x20009780, ticks=0x20008d44, settings=0x200011c0, screen=0x20001194,
               displayed=0x200011a4, menu=0x20008978, menu_open=0x20001184, menu_state=0x20001188,
