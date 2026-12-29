@@ -60,7 +60,7 @@ The app covers up to six cells, 16 for NiMH/Cd, and a [subset of the menu](#batt
 - With a balance lead it also names the cell with the lowest voltage at the end. Lithium packs with two or more cells need the balance lead for this test.
 - The full voltage starts at the one the charger has saved for this battery type. Li-ion goes up to 4.20 V. NiMH/Cd has no full voltage: charging ends when the voltage drops by the chosen −Δ mV per cell.
 - Discharging uses at most 1 A, so a 5000 mAh pack takes 5 hours or more for this step alone.
-- Stay with the charger. **Stop test** ends it at any time. If the USB or Wi-Fi connection fails, the charger finishes its current step on its own, and the test does not go on.
+- Stay with the charger. **Stop test** ends it at any time. If the USB or Wi-Fi connection fails, the charger finishes its current step on its own. The app tries to connect again every few seconds, and then the test goes on. After more than five minutes it first asks whether the same battery is still connected.
 - If the window is closed, the app crashes or the PC restarts, the charger also finishes its current step, but no new one starts. When you open the window again it asks whether the same battery is still connected, and then the test goes on. A pause in the discharge is filled in from the current before and after, if it is the same, and marked as estimated. If the discharge ended in the meantime, the measured capacity is too low, and the app says so.
 - Results are added to `Documents/Q6 Control/battery-tests.csv`, with one more file of readings per test.
 

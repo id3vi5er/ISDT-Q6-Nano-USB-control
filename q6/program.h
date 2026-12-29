@@ -34,7 +34,7 @@ struct Order {
 class Program : public QWidget {
     q6::Link usb;
     QProcess lab;
-    QTimer poll, timeout;
+    QTimer poll, timeout, retry;
     const bool offline, testing;
     const QString model; // for the lab
     const int simulated; // with a simulated battery: seconds that pass with every round of readings
@@ -67,6 +67,7 @@ class Program : public QWidget {
     qint64 origin = 0, savedAt = 0;
     std::optional<BatteryTest> kept; // not finished when the app was closed
     qint64 keptAt = 0;
+    std::optional<qint64> held; // the connection broke off at this time during a battery test
     QString keptCurve;
     std::vector<History::Sample> earlier;
     QByteArray unsaved;
@@ -121,14 +122,14 @@ class Program : public QWidget {
         save->setEnabled(edit && draft.valid());
         remove->setEnabled(edit && profiles->currentIndex() > 0);
         reload->setEnabled(free() && !test.running());
-        reset->setEnabled(!confirming && !loading && !test.running());
+        reset->setEnabled(!confirming && !loading && (!test.running() || held));
         if (where) // changing it would leave a running output behind
-            where->setEnabled(!confirming && !loading && !test.running() && !order && !(linked() && view->active()));
+            where->setEnabled(!confirming && !loading && (!test.running() || held) && !order && !(linked() && view->active()));
         route->setText(offline ? "LAB   ·   USB OFF" : q6::Link::host().isEmpty() ? QString("USB CONTROL") : q6::Link::name());
         apply->setEnabled(canSet());
         start->setText(draft.dc() ? "Turn on" : "Start…");
         start->setEnabled(canStart());
-        off->setEnabled(linked() && !(queued && queued->act == Act::Off));
+        off->setEnabled(held || (linked() && !(queued && queued->act == Act::Off)));
         bool hot = linked() && view->active();
         off->setText(test.running() ? "Stop test" : hot && view->running && !view->supply() ? "Stop" : "Turn off");
         off->setStyleSheet(hot ? "background:#b93a2b;color:white;border:1px solid #b93a2b;" : "");
@@ -320,10 +321,13 @@ class Program : public QWidget {
         QStringList notes;
         if (!test.problem.isEmpty())
             notes << test.problem;
+        if (held)
+            notes << "No connection since " + QDateTime::fromMSecsSinceEpoch(*held).toString("HH:mm") +
+                         ". The charger ends its current step by itself, and the test goes on when it is connected again.";
         if (test.measured() && test.discharged.missed)
             notes << QString("%1 s without readings, the real capacity is higher").arg(test.discharged.missed / 1000);
         if (test.measured() && test.discharged.bridged)
-            notes << QString("%1 s while this window was closed are estimated from the current before and after").arg(test.discharged.bridged / 1000);
+            notes << QString("%1 s without readings are estimated from the current before and after").arg(test.discharged.bridged / 1000);
         testNotes->setText(notes.join('\n'));
         testNotes->setVisible(!notes.isEmpty());
         for (auto l : {testIntro, testNotes}) // wrapped labels do not ask for enough height by themselves
@@ -438,6 +442,8 @@ class Program : public QWidget {
     }
     void endTest() {
         keepAwake(false);
+        held.reset();
+        retry.stop();
         const QString data = curve ? QFileInfo(*curve).fileName() : QString();
         curve.reset();
         saveSession();
@@ -981,14 +987,20 @@ class Program : public QWidget {
         if (closed)
             return;
         bool unsure = linked() && (view->active() || order);
-        stopTest(why, false);
+        if (test.running() && (!offline || testing) && !held)
+            held = now();
+        away |= counting;
         closed = true;
         poll.stop();
         timeout.stop();
         usb.close();
         clear();
         refresh();
-        message(why + (unsure && !offline ? " The output may still be on. Check the charger." : ""), true);
+        message(why + (unsure && !offline ? " The output may still be on. Check the charger." : "") +
+                    (held ? " Trying again every few seconds." : ""),
+                true);
+        if (held)
+            retry.start(5000);
         if (testing) {
             std::fprintf(stderr, "Lab test step %d: %s\n", step, qUtf8Printable(why));
             QCoreApplication::exit(1);
@@ -998,6 +1010,7 @@ class Program : public QWidget {
         closed = true;
         poll.stop();
         timeout.stop();
+        retry.stop();
         usb.close();
         stopLab();
         closed = false;
@@ -1446,7 +1459,7 @@ class Program : public QWidget {
             const auto name = kept->setup.name;
             yes = QMessageBox::question(
                       this, "Battery test",
-                      QString("The battery test%1 (%2 %3S) was not finished when this window was closed %4 ago.\n\n%5\n\n"
+                      QString("The battery test%1 (%2 %3S) was interrupted %4 ago.\n\n%5\n\n"
                               "Go on only if the same battery is still connected. Continue the test?")
                           .arg(name.isEmpty() ? "" : " of " + name, Plan::battery(kept->setup.charge.chemistry))
                           .arg(kept->setup.charge.cells)
@@ -1481,14 +1494,31 @@ class Program : public QWidget {
             if (queued)
                 next();
         } else {
-            test.stop(yes ? "Something else happened on the charger while this window was closed."
-                          : "Not continued after the window was closed.");
+            test.stop(yes ? "Something else happened on the charger in the meantime."
+                          : "Not continued after an interruption.");
             endTest();
         }
         refresh();
     }
+    // Connected again during a battery test. A short pause is no different from a slow reply. After a longer one, or
+    // if the charger does something else, it is treated like a restart of the app.
+    void goOn() {
+        const qint64 at = *held;
+        held.reset();
+        if (now() - at < 300000 && test.fits(*view)) {
+            test.resume(now(), *view);
+            message("Connected again. The battery test goes on.");
+            return;
+        }
+        kept = std::exchange(test, {});
+        keptAt = at;
+        keptCurve = curve ? QFileInfo(*curve).fileName() : QString();
+        curve.reset();
+    }
     // One round of readings is complete.
     void settle() {
+        if (held)
+            goOn();
         if (kept && !std::exchange(offering, true))
             QTimer::singleShot(0, this, [this] { offerTest(); });
         stepTest();
@@ -1533,6 +1563,7 @@ class Program : public QWidget {
             toOverview &= leaving; // it closes as soon as the output is off
         else if (toOverview) {     // both windows need the connection for themselves
             toOverview = false;
+            retry.stop();
             poll.stop();
             timeout.stop();
             usb.close();
@@ -1651,12 +1682,21 @@ class Program : public QWidget {
             step++;
             expect(!kept && curve && curve->isOpen() && qsizetype(history->size()) > before.second, "The test does not go on.");
         }
+        if (step == 5 && test.step() == BatteryTest::Discharge && test.discharged.charge > 250) { // a short loss of the connection
+            step++;
+            held = now(), away = true;
+            simulatedTime += 20000;
+        }
+        if (step == 6 && !held && test.running()) {
+            step++;
+            expect(test.step() == BatteryTest::Discharge && test.discharged.bridged >= 80000, "The test did not outlast a lost connection.");
+        }
         if (test.running() || kept) {
             if (!order && !queued && !busy)
                 poll.start(1);
             return;
         }
-        expect(step == 5 && test.discharged.bridged >= 60000 && !test.discharged.missed, "The pause was not filled in.");
+        expect(step == 7 && test.discharged.bridged >= 80000 && !test.discharged.missed, "The pause was not filled in.");
         expect(test.step() == BatteryTest::Done && !view->active(), qUtf8Printable("Test broke off: " + test.problem));
         grab().save("q6-battery-test-preview.png");
         const auto w = test.weakest();
@@ -1784,6 +1824,13 @@ class Program : public QWidget {
         resize(1290, sizeHint().height());
         populate({0, 1, 0, 0, 0});
         poll.setSingleShot(true);
+        retry.setSingleShot(true);
+        connect(&retry, &QTimer::timeout, this, [this] {
+            if (closed && held && confirming)
+                retry.start(5000);
+            else if (closed && held)
+                open();
+        });
         timeout.setSingleShot(true);
         connect(&poll, &QTimer::timeout, this, [this] { next(); });
         connect(&timeout, &QTimer::timeout, this, [this] { fail("Emulator timed out."); });
