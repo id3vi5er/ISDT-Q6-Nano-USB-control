@@ -103,4 +103,16 @@ class Theme {
         return dark() ? partner.value(light, light) : light;
     }
 };
+
+// Draw a chevron even when the desktop style has no drop-down icon.
+class ProgramField : public QComboBox {
+    void paintEvent(QPaintEvent *event) override {
+        QComboBox::paintEvent(event);
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(QPen(Theme::color("#57706f"), 1.7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        int x = width() - 18, y = height() / 2;
+        p.drawPolyline(QPolygon{{x - 4, y - 2}, {x, y + 2}, {x + 4, y - 2}});
+    }
+};
 } // namespace q6

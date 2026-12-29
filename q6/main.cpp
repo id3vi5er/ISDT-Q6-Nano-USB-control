@@ -875,6 +875,85 @@ static void batteryLogicTest() {
         expect(!t.measured(), __LINE__);
     }
 }
+// Labels against a simulated printer, which puts the label together again from what it was sent
+static void labelTest() {
+    auto expect = [](bool ok, int line) {
+        require(ok, qUtf8Printable(QString("Label test failed in line %1").arg(line)));
+    };
+    struct Printer : LabelPrinter::Channel {
+        int fault = 0, asked = 0, busy = 2;
+        QImage paper;
+        Bytes said, order;
+        void wait(int) override {}
+        Bytes receive(int) override { return std::exchange(said, {}); }
+        void answer(int command, const Bytes &data) { said += LabelPrinter::packet(command, data); }
+        void send(const Bytes &b) override {
+            const int skip = b[0] == 3, command = byte(b, skip + 2);
+            const Bytes d = b.mid(skip + 4, byte(b, skip + 3));
+            if (command >= 0x83 && command <= 0x85) {
+                const int at = byte(d, 0) << 8 | byte(d, 1), n = byte(d, command == 0x84 ? 2 : 5);
+                for (int x = at; x < at + n; x++)
+                    for (int i = 0; i < 96; i++) {
+                        bool on = command == 0x85 && byte(d, 6 + i / 8) & 0x80 >> i % 8;
+                        for (int k = 6; command == 0x83 && k < d.size(); k += 2)
+                            on |= byte(d, k + 1) == i;
+                        paper.setPixel(x, 95 - i, on);
+                    }
+                return;
+            }
+            order += char(command);
+            switch (command) {
+            case 0xc1: return answer(0xc2, hex("03"));
+            case 0xa5: return answer(0xb5, Bytes(11, 0) + hex("0301"));
+            case 0xdc: return answer(0xd9, hex("0f1a024a0000010000"));
+            case 0x1a: // a transparent roll of 14 × 30 mm, as read
+                return answer(0x1b, hex("881dfe31851410800d3639373238343237343337323510504330484332333332333030333930380" "0fc001805"));
+            case 0x01:
+            case 0xf3: return answer(command + 1, Bytes(1, busy-- <= 0)); // busy at first
+            case 0x13:
+                paper = QImage(byte(d, 0) << 8 | byte(d, 1), byte(d, 3), QImage::Format_Mono);
+                paper.setColorTable({qRgb(255, 255, 255), qRgb(0, 0, 0)});
+                paper.fill(1); // what is never sent stays black
+                return answer(0x14, hex("01"));
+            case 0xa3:
+                if (fault)
+                    return answer(0xdb, Bytes(1, char(fault)));
+                return answer(0xb3, Bytes(1, 0) + char(asked++ > 1) + hex("6464"));
+            case 0x23: return answer(0x33, Bytes(1, d == hex("05")));
+            default: return answer(command + (command == 0xe3 ? 1 : 16), hex("01"));
+            }
+        }
+    };
+    expect(LabelPrinter::packet(0x13, hex("00f00060")) == hex("5555130400f0006087aaaa") && LabelPrinter::packet(0xc1) == hex("035555c10101c1aaaa"), __LINE__);
+    QTemporaryDir dir;
+    QFile list(dir.filePath("t.csv"));
+    expect(list.open(QIODevice::WriteOnly), __LINE__);
+    list.write("date,name,type,cells,nominal_mAh,measured_mAh,measured_Wh,percent,discharge_mA,end_mV_per_cell,resistance_mOhm,cell_spread_mV,missed_s,note,measurements\n"
+               "2026-12-29T10:26:18,\"\",\"LiPo\",1,4000,2518,9.10,62.9,1000,3300,240,,0,\"\",\"a.csv\"\n"
+               "2026-12-30T10:00:00,\"a \"\"b\"\", c\",\"NiMH/Cd\",16,30000,30100,580.4,100.3,1000,900,,,0,\"\",\"b.csv\"\nbroken,line\n");
+    list.close();
+    const auto all = Tested::read(list.fileName());
+    expect(all.size() == 2 && all[0].name == "a \"b\", c" && !all[0].resistance && all[0].percent() > 100, __LINE__);
+    expect(all[1].charge == 2518 && all[1].resistance == 240 && all[1].battery == "LiPo" && qRound(all[1].percent()) == 63, __LINE__);
+    for (const Tested &t : all)
+        for (int mm : {30, 40}) {
+            const QImage label = Label::draw(t, mm);
+            expect(label.size() == QSize(mm * 8, 96), __LINE__);
+            for (int y = 0; y < 96; y++) // nothing runs off the label
+                expect(!label.pixelIndex(mm * 8 - 5, y) && !label.pixelIndex(5, y), __LINE__);
+            Printer p;
+            LabelPrinter(p).print(label);
+            expect(p.paper == label && p.order.startsWith(hex("c1a5dc1a23210101")) && p.order.endsWith(char(0xf3)), __LINE__);
+        }
+    Printer p;
+    p.fault = 2;
+    try {
+        LabelPrinter(p).print(Label::draw(all[1], 30));
+        expect(false, __LINE__);
+    } catch (const std::runtime_error &e) {
+        expect(QString(e.what()) == "The printer has no labels." && p.order.endsWith(char(0xf3)), __LINE__);
+    }
+}
 // The Wi-Fi link against a small server that plays the bridge
 static void linkTest() {
     auto expect = [](bool ok, const char *why) { require(ok, why); };
@@ -1126,6 +1205,7 @@ int main(int argc, char **argv) {
             historyTest();
             batteryLogicTest();
             remainingTest();
+            labelTest();
             q6::testTransport();
             linkTest();
         } catch (const std::exception &e) {

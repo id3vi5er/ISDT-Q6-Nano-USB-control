@@ -4,6 +4,7 @@
 #include "battery_test.h"
 #include "history.h"
 #include "views.h"
+#include "label.h"
 #include <QtWidgets>
 #include <cstdio>
 #ifdef _WIN32
@@ -22,18 +23,6 @@ inline QString sourceDir() {
     }
     return QCoreApplication::applicationDirPath();
 }
-
-// Draw a chevron even when the desktop style has no drop-down icon.
-class ProgramField : public QComboBox {
-    void paintEvent(QPaintEvent *event) override {
-        QComboBox::paintEvent(event);
-        QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing);
-        p.setPen(QPen(Theme::color("#57706f"), 1.7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        int x = width() - 18, y = height() / 2;
-        p.drawPolyline(QPolygon{{x - 4, y - 2}, {x, y + 2}, {x + 4, y - 2}});
-    }
-};
 
 // One request at a time. Turning off replaces whatever is in progress.
 struct Order {
@@ -78,7 +67,7 @@ class Program : public QWidget {
     QSpinBox *testNominal;
     QComboBox *testType, *testCells, *testFull, *testEmpty, *testCharge, *testDischarge, *testAfter;
     QLabel *testIntro, *testNotes, *countText, *route;
-    QPushButton *testMode, *testStart, *testFolder;
+    QPushButton *testMode, *testStart, *testFolder, *testLabel;
     QWidget *testFields;
     std::array<std::array<Plan, 3>, 7> catalog{};
     Plan draft, savedDC{3, 0, 0, 0, 0}, lastBattery{0, 1, 4, 0, 0};
@@ -310,6 +299,7 @@ class Program : public QWidget {
         testMode->setEnabled(!on && !loading && !confirming);
         testFields->setEnabled(!on && !loading && !confirming);
         testStart->setEnabled(!on && canStart(true));
+        testLabel->setEnabled(QFile::exists(testDir() + "/battery-tests.csv"));
         const bool idle = test.step() == BatteryTest::Idle;
         testIntro->setVisible(idle);
         testView->setVisible(!idle);
@@ -745,6 +735,8 @@ class Program : public QWidget {
         testTop->addWidget(text("Battery test", "section"));
         testTop->addStretch();
         testTop->addWidget(testFolder = btn("Results…"));
+        testTop->addWidget(testLabel = btn("Print label…"));
+        testLabel->setToolTip("A label for the battery of a finished test");
         testTop->addWidget(testStart = btn("Start test…", "primary"));
         tests->addLayout(testTop);
         testFields = new QWidget;
@@ -807,6 +799,7 @@ class Program : public QWidget {
         testNotes->setWordWrap(true);
         tests->addStretch();
         connect(testStart, &QPushButton::clicked, this, [this] { beginTest(); });
+        connect(testLabel, &QPushButton::clicked, this, [this] { (new LabelDialog(this, testDir() + "/battery-tests.csv"))->show(); });
         connect(testFolder, &QPushButton::clicked, this, [this] {
             QDir().mkpath(testDir());
             QDesktopServices::openUrl(QUrl::fromLocalFile(testDir()));
@@ -1452,6 +1445,10 @@ class Program : public QWidget {
         expect(w && w->first == 2 && test.efficiency() && qAbs(*test.efficiency() - 100) < 5, "Wrong evaluation.");
         QFile list(testDir() + "/battery-tests.csv");
         expect(list.open(QIODevice::ReadOnly) && list.readAll().count('\n') == 2, "Result was not saved.");
+        testLabel->click();
+        auto labels = static_cast<LabelDialog *>(findChild<QDialog *>());
+        expect(labels && labels->ready(), "No label for the result.");
+        labels->grab().save("q6-label-preview.png");
         std::puts("Battery test on the simulated battery passed");
         QCoreApplication::exit(0);
     }

@@ -13,7 +13,7 @@ It consists of a small patch for the charger's firmware, a desktop app, a firmwa
 
 Only model `Q6nanoB` (sold as Q6 Nano) with firmware 1.2.0.11. The uploader refuses other models and the app refuses other versions. So far it has been used on one charger, with hardware 1.0.0.2 and bootloader 1.0.0.1.
 
-The first Q6 Nano, model `Q6nano` with firmware 1.1.0.12, has a different processor. The dashboard works with its stock firmware. A port of the patch passes the same tests in the emulator and runs on one charger. There it has switched the DC output **without a load** and discharged a single cell for a few seconds. Charging, whole programs and other loads are untested. See [Q6nano](q6/extension/README.md#q6nano). `./flash-firmware.py info` shows which model you have.
+The first Q6 Nano, model `Q6nano` with firmware 1.1.0.12, has a different processor. The dashboard works with its stock firmware. A port of the patch passes the same tests in the emulator and runs on one charger. There it has switched the DC output **without a load** and run one whole battery test on a single LiPo cell, charging with up to 2 A and discharging with 1 A. Packs and higher currents are untested. See [Q6nano](q6/extension/README.md#q6nano). `./flash-firmware.py info` shows which model you have.
 
 > [!IMPORTANT]
 > **Packages built before December 29, 2026 have a fault, also the released `Q6nanoB-v1.2.0.11-usb2.fwd`.** If something already ran since power-on and you then start a lithium battery without its balance lead, the charger asks a question. Accepting it from the PC also resets the charger's saved settings, and refusing it opens a wrong menu. Answer that question on the charger itself, or plug in the balance lead, then it does not ask. The source here is corrected. The correction passes the tests in the emulator. On one Q6nano it also worked with a real single lithium cell.
@@ -55,7 +55,7 @@ On Windows follow [WINDOWS.md](WINDOWS.md) instead.
 - **DC Power**: type a voltage (2 to 30 V) and current limit (0.2 to 5 A) and press Enter. A running output follows without switching off.
 - **Charge, Discharge, Storage**: set battery type, cells, target voltage and current, then start or stop.
 - **Battery types**: LiHV, LiPo, Li-ion, LiFe, lead-acid, NiMH/Cd and ULiHV. Li-ion above 4.10 V, NiMH/Cd charging and ULiHV need a package built from this source. With an older one, choose LiPo to charge 4.20 V Li-ion cells.
-- **Battery test**: charges, discharges and charges again, then rates the battery by its measured capacity. Not tried with a real battery yet.
+- **Battery test**: charges, discharges and charges again, then rates the battery by its measured capacity. On Windows it can print a label with the result on a Niimbot D110_M.
 - **History**: voltage, current, power and temperature over one minute up to 24 hours, with charge (mAh) and energy (Wh) of the last task.
 - **Light and dark mode**: follows the system, a button in either window changes it.
 - **Live readings**: output voltage and current, input voltage, cell voltages, a graph and CSV export. The dashboard also works with the stock firmware.
