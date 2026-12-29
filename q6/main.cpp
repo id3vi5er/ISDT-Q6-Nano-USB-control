@@ -729,7 +729,7 @@ static void historyTest() {
             bool low = false;
             const double scale = image.width() / 480.;
             for (int px = int(60 * scale); px < int(440 * scale); px++) {
-                auto c = image.pixelColor(px, int(300 * scale));
+                auto c = image.pixelColor(px, int(185 * scale)); // 12 V are at 75, 7 V at 196
                 low |= c.red() < 90 && c.blue() > 170;
             }
             expect(low);
@@ -751,6 +751,49 @@ static void historyTest() {
     const int last = int(std::size(History::spans)) - 1;
     expect(wheel(120) == last - 1 && wheel(60) == last - 1 && wheel(60) == last - 2 && wheel(-120) == last - 1);
     expect(wheel(120 * 50) == 0 && wheel(-120 * 50) == last);
+    // Dragging to the right shows earlier readings and stays there, although new ones arrive
+    auto press = [&](QEvent::Type type, QPointF at) {
+        const auto button = type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton;
+        QMouseEvent e(type, at, at, button, type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(&h, &e);
+    };
+    auto dragTo = [&](double from, double to) {
+        press(QEvent::MouseButtonPress, {from, 200});
+        press(QEvent::MouseMove, {to, 200});
+        press(QEvent::MouseButtonRelease, {to, 200});
+    };
+    for (int c = 0; c < History::Channels; c++)
+        h.show(c, c == History::Voltage);
+    h.setSpan(4); // 1 hour on 422 pixels
+    dragTo(200, 201);
+    expect(h.live() && h.end() == end);
+    dragTo(100, 311);
+    const qint64 moved = h.end();
+    expect(!h.live() && qAbs(moved - (end - 1800000)) < 10000);
+    h.add({end + 1000, 12000, -1500, {}, 3});
+    expect(h.end() == moved);
+    for (int i = 0; i < 5; i++)
+        dragTo(60, 460);
+    expect(h.end() < dip && h.end() + 3600000 > end - 5 * 3600000LL && h.range(History::Voltage) == flat);
+    h.moveTo(dip + 1000);
+    expect(h.range(History::Voltage) == dipped);
+    h.grab();
+    wheel(120); // the time under the mouse stays: 200 is 266 of 422 pixels from the right edge
+    expect(qAbs((dip + 1000 - h.end()) - 1800000 * 266 / 422) < 10000);
+    h.moveTo(0);
+    expect(!h.live() && h.end() > 0 && h.end() < end - 23 * 3600000LL); // the oldest reading is in the middle
+    press(QEvent::MouseButtonPress, {440, 10}); // Back to now
+    expect(h.live() && h.end() == end + 1000);
+    h.moveTo(dip);
+    dragTo(460, -1000000);
+    expect(h.live());
+    // The voltage goes from zero to half a volt above the highest one
+    for (double v : {0., .7, 4.2, 4.755, 12.6, 25.2, 30.})
+        for (int lines : {3, 5, 12}) {
+            const auto [s, count] = History::voltageScale(v, lines);
+            const double top = count * s.step;
+            expect(s.lo == 0 && top >= v + .5 - 1e-6 && top < v + .6 && count <= lines + 1e-6 && count > 1);
+        }
 }
 // The order of the steps and the sums, with made-up readings of a battery that gives 1 A for exactly one hour
 // Discharges of made-up batteries whose curves are not among those of the estimate

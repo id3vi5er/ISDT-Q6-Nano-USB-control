@@ -10,7 +10,7 @@
 namespace q6 {
 // Readings over time, from the last minute to the last day. Voltage, current and power share one plot, each with
 // its own scale in its own colour. The temperature has a plot of the same height below. The readings stay in
-// memory while the window is open. The mouse wheel changes the time span.
+// memory while the window is open. The mouse wheel changes the time span, dragging moves to earlier readings.
 class History : public QWidget {
   public:
     struct Sample {
@@ -61,6 +61,7 @@ class History : public QWidget {
         setMinimumSize(420, 300);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
         setMouseTracking(true);
+        setCursor(Qt::OpenHandCursor);
     }
     // For the file that keeps the readings while the app is closed: 19 bytes each
     static constexpr int record = 19;
@@ -93,18 +94,36 @@ class History : public QWidget {
         samples.insert(samples.begin(), earlier.begin(), earlier.end());
         update();
     }
-    void clear() { samples.clear(); }
+    void clear() {
+        samples.clear();
+        until.reset();
+    }
     void add(const Sample &s) {
         samples.push_back(s);
         // Forget what no span can show. In larger steps, because this moves the whole list.
         if (s.at - samples.front().at > (keep + 600) * 1000LL)
             samples.erase(samples.begin(), since(s.at - keep * 1000LL));
+        if (until)
+            moveTo(*until);
         update();
     }
     void setSpan(int index) {
         span = std::clamp(index, 0, int(std::size(spans)) - 1);
+        if (until)
+            moveTo(*until);
         update();
     }
+    // Shows the time up to the given one and stays there, or follows the readings again once it reaches the last one.
+    // The oldest reading can be moved to the middle.
+    void moveTo(qint64 end) {
+        if (samples.empty())
+            return;
+        end = qMax(end, samples.front().at + spans[span].seconds * 500LL);
+        until = end < samples.back().at ? std::optional(end) : std::nullopt;
+        update();
+    }
+    bool live() const { return !until; }
+    qint64 end() const { return until ? *until : samples.empty() ? 0 : samples.back().at; }
     void show(int channel, bool on) {
         shown[channel] = on;
         update();
@@ -115,7 +134,7 @@ class History : public QWidget {
     std::optional<std::pair<double, double>> range(int channel) const {
         std::optional<std::pair<double, double>> r;
         if (!samples.empty())
-            for (auto it = since(start()); it != samples.end(); ++it)
+            for (auto it = since(start()), last = since(end() + 1); it != last; ++it)
                 if (auto v = value(*it, channel))
                     r = r ? std::pair{qMin(r->first, *v), qMax(r->second, *v)} : std::pair{*v, *v};
         return r;
@@ -126,6 +145,20 @@ class History : public QWidget {
         return QString::number(v, 'f', digits[channel]) + units[channel];
     }
 
+    struct Scale {
+        double lo = 0, step = 1;
+        int digits = 0;
+    };
+    // The voltage starts at zero and ends half a volt above the highest one. Its lines are at round values, so
+    // the last one can be below the top.
+    static std::pair<Scale, double> voltageScale(double most, int lines) {
+        const double top = std::ceil((most + .5) * 10 - 1e-6) / 10;
+        for (double power = .01;; power *= 10)
+            for (double f : {1., 2., 5.})
+                if (const double step = f * power; top / step <= lines + 1e-9)
+                    return {{0, step, qMax(0, -int(std::floor(std::log10(step) + 1e-9)))}, top / step};
+    }
+
   private:
     static constexpr int keep = spans[std::size(spans) - 1].seconds;
     std::vector<Sample> samples;
@@ -133,8 +166,22 @@ class History : public QWidget {
     bool shown[Channels] = {true, true, true, true};
     std::optional<double> mouse;
     int wheel = 0;
+    std::optional<qint64> until; // the right edge, unless it follows the last reading
+    struct Drag {
+        double x;
+        qint64 end;
+        bool moved;
+    };
+    std::optional<Drag> drag;
 
-    qint64 start() const { return samples.back().at - spans[span].seconds * 1000LL; }
+    qint64 start() const { return end() - spans[span].seconds * 1000LL; }
+    QRectF area() const {
+        const int electric = shown[Voltage] + shown[Current] + shown[Power];
+        const double margin = electric > 1 ? 40. * (electric - 1) + 4 : 14;
+        return {44, 20, width() - 44 - margin, height() - 44.};
+    }
+    double perPixel() const { return spans[span].seconds * 1000. / qMax(1., area().width()); } // ms
+    QRectF backButton() const { return {area().right() - 96, 0, 96, 20}; }
     std::vector<Sample>::const_iterator since(qint64 at) const {
         return std::lower_bound(samples.begin(), samples.end(), at,
                                 [](const Sample &s, qint64 t) { return s.at < t; });
@@ -163,8 +210,32 @@ class History : public QWidget {
                : s < 3600 ? QString("%1:%2 min ago").arg(s / 60).arg(s % 60, 2, 10, QChar('0'))
                           : QString("%1:%2 h ago").arg(s / 3600).arg(s / 60 % 60, 2, 10, QChar('0'));
     }
+    void mousePressEvent(QMouseEvent *e) override {
+        if (samples.empty() || (e->button() != Qt::LeftButton && e->button() != Qt::MiddleButton))
+            return;
+        if (!live() && backButton().contains(e->position())) {
+            moveTo(samples.back().at);
+            setCursor(Qt::OpenHandCursor);
+            return;
+        }
+        drag = {e->position().x(), end(), false};
+        setCursor(Qt::ClosedHandCursor);
+    }
+    void mouseReleaseEvent(QMouseEvent *) override {
+        drag.reset();
+        setCursor(Qt::OpenHandCursor);
+        update();
+    }
     void mouseMoveEvent(QMouseEvent *e) override {
         mouse = e->position().x();
+        if (drag) {
+            const double by = *mouse - drag->x;
+            drag->moved |= qAbs(by) >= 3; // a click alone does not hold the diagram
+            if (drag->moved)
+                moveTo(drag->end - qint64(by * perPixel()));
+        } else {
+            setCursor(!live() && backButton().contains(e->position()) ? Qt::PointingHandCursor : Qt::OpenHandCursor);
+        }
         update();
     }
     void wheelEvent(QWheelEvent *e) override {
@@ -173,7 +244,13 @@ class History : public QWidget {
         wheel -= steps * 120;
         const int next = std::clamp(span - steps, 0, int(std::size(spans)) - 1); // up: closer
         if (next != span) {
+            const double right = area().right() - qBound(area().left(), e->position().x(), area().right());
+            const qint64 under = end() - qint64(right * perPixel());
+            const bool follow = live();
             setSpan(next);
+            if (!follow && !samples.empty()) // the time under the mouse stays there
+                moveTo(under + qint64(right * perPixel()));
+            drag.reset();
             if (zoomed)
                 zoomed(next);
         }
@@ -185,23 +262,18 @@ class History : public QWidget {
     }
     // The reading under the mouse
     const Sample *pointed(const QRectF &area) const {
-        if (!mouse || samples.empty() || *mouse < area.left() || *mouse > area.right())
+        if (!mouse || (drag && drag->moved) || samples.empty() || *mouse < area.left() || *mouse > area.right())
             return nullptr;
-        const double perPixel = spans[span].seconds * 1000. / area.width();
-        const qint64 wanted = samples.back().at - qint64((area.right() - *mouse) * perPixel);
+        const qint64 wanted = end() - qint64((area.right() - *mouse) * perPixel());
         const Sample *best = nullptr;
         const auto from = since(wanted);
         for (auto it = from == samples.begin() ? from : from - 1; it != samples.end() && it <= from; ++it)
-            if (it->at >= start() && (!best || qAbs(it->at - wanted) < qAbs(best->at - wanted)))
+            if (it->at >= start() && it->at <= end() && (!best || qAbs(it->at - wanted) < qAbs(best->at - wanted)))
                 best = &*it;
-        return best && qAbs(best->at - wanted) <= qMax(12 * perPixel, double(gap)) ? best : nullptr;
+        return best && qAbs(best->at - wanted) <= qMax(12 * perPixel(), double(gap)) ? best : nullptr;
     }
     // Round numbers so that the given count of lines covers the values. All scales in a plot share its lines.
-    struct Scale {
-        double lo = 0, step = 1;
-        int digits = 0;
-    };
-    static Scale scale(int channel, double least, double most, int lines) {
+    static Scale scale(int channel, double least, double most, double lines) {
         const double pad = qMax(channel == Temperature ? 1. : channel == Power ? .1 : .02, (most - least) * .04);
         least = least < 0 ? least - pad : qMax(0., least - pad); // no scale below zero without values there
         most += pad;
@@ -231,10 +303,9 @@ class History : public QWidget {
             p.drawText(rect(), Qt::AlignCenter, samples.empty() ? empty : "Choose what to show");
             return;
         }
-        const double margin = electric.size() > 1 ? 40. * (electric.size() - 1) + 4 : 14;
-        const QRectF all(44, 20, width() - 44 - margin, height() - 44);
+        const QRectF all = area();
         const int seconds = spans[span].seconds;
-        auto x = [&](qint64 at) { return all.right() - (samples.back().at - at) / 1000. / seconds * all.width(); };
+        auto x = [&](qint64 at) { return all.right() - (end() - at) / 1000. / seconds * all.width(); };
         QList<std::pair<QList<int>, QRectF>> plots;
         const int count = !electric.isEmpty() + warmth;
         for (int i = 0; i < count; i++) {
@@ -244,10 +315,10 @@ class History : public QWidget {
         }
 
         // Tint the times in which a task was running, and name them where there is room
-        for (auto it = since(start()); it != samples.end();) {
+        for (auto it = since(start()), stop = since(end() + 1); it != stop;) {
             static const char *names[] = {"Charge", "Discharge", "Storage", "DC Power"};
             auto last = it, next = it + 1;
-            while (next != samples.end() && next->task == it->task && next->at - last->at <= gap)
+            while (next != stop && next->task == it->task && next->at - last->at <= gap)
                 last = next++;
             if (it->task >= 0 && it->task < 4) {
                 const double left = x(it->at), wide = qMax(1., x(last->at) - left);
@@ -261,22 +332,39 @@ class History : public QWidget {
             it = next;
         }
         const Sample *under = pointed(all);
-        for (int s = 0; s <= seconds; s += spans[span].line) {
-            const double at = all.right() - double(s) / seconds * all.width();
-            const bool labelled = s % spans[span].label == 0;
+        // Following the readings: distance to now. Moved to earlier ones: time of day, so that the lines stay.
+        auto clock = [&](qint64 at, bool exact) {
+            return QDateTime::fromMSecsSinceEpoch(at).toString(exact ? "HH:mm:ss" : "HH:mm");
+        };
+        const qint64 zone = QDateTime::fromMSecsSinceEpoch(end()).offsetFromUtc();
+        const int first = live() ? 0 : int((end() / 1000 + zone) % spans[span].line);
+        for (int s = first; s <= seconds; s += spans[span].line) {
+            const qint64 time = end() / 1000 * 1000 - s * 1000LL;
+            const double at = live() ? all.right() - double(s) / seconds * all.width() : x(time);
+            if (at < all.left() - .5)
+                break;
+            const bool labelled = (live() ? s : (time / 1000 + zone)) % spans[span].label == 0;
             p.setPen(Theme::color(labelled ? "#cddad7" : "#e4ecea"));
             for (const auto &[channels, area] : plots)
                 p.drawLine(QPointF(at, area.top()), QPointF(at, area.bottom()));
             if (labelled && !under) {
                 p.setPen(muted);
-                p.drawText(QRectF(at - 32, all.bottom() + 1, 64, 18), Qt::AlignCenter, s ? "−" + duration(s) : "now");
+                p.drawText(QRectF(at - 32, all.bottom() + 1, 64, 18), Qt::AlignCenter,
+                           !live() ? clock(time, spans[span].label < 60) : s ? "−" + duration(s) : "now");
             }
         }
         if (under) {
             p.setPen(Theme::color("#193638"));
             const double w = 110;
             p.drawText(QRectF(qBound(all.left(), x(under->at) - w / 2, all.right() + 12 - w), all.bottom() + 1, w, 18),
-                       Qt::AlignCenter, ago(samples.back().at - under->at));
+                       Qt::AlignCenter, live() ? ago(samples.back().at - under->at) : clock(under->at, true));
+        }
+        if (!live()) {
+            p.setPen(QPen(Theme::color("#cddad7"), 1));
+            p.setBrush(Theme::color("#f0f6f4"));
+            p.drawRoundedRect(backButton().adjusted(.5, .5, -.5, -.5), 6, 6);
+            p.setPen(Theme::color("#193638"));
+            p.drawText(backButton(), Qt::AlignCenter, "Back to now");
         }
         for (const auto &[channels, area] : plots)
             plot(p, channels, area, x, under);
@@ -284,8 +372,12 @@ class History : public QWidget {
     template <class X>
     void plot(QPainter &p, const QList<int> &channels, const QRectF &area, X x, const Sample *under) const {
         const QColor muted(Theme::color("#627877")), dark(Theme::color("#193638"));
-        const int lines = std::clamp(int(area.height() / 38), 2, 8);
-        for (int i = 0; i <= lines; i++) {
+        double lines = std::clamp(int(area.height() / 38), 2, 8); // not a whole number with a voltage
+        Scale volts;
+        if (const auto limits = range(Voltage); limits && channels.contains(Voltage))
+            std::tie(volts, lines) = voltageScale(limits->second, std::clamp(int(area.height() / 30), 3, 12));
+        const int whole = int(lines + 1e-9);
+        for (int i = 0; i <= whole; i++) {
             const double at = area.bottom() - i * area.height() / lines;
             p.setPen(Theme::color("#cddad7"));
             p.drawLine(QPointF(area.left(), at), QPointF(area.right(), at));
@@ -296,12 +388,20 @@ class History : public QWidget {
         }
         QFont bold = p.font(), normal = p.font();
         bold.setWeight(QFont::DemiBold);
+        const Sample *last = nullptr; // in the time shown
+        if (const auto after = since(end() + 1); after != samples.begin() && (after - 1)->at >= start())
+            last = &*(after - 1);
+        if (!last) {
+            p.setPen(muted);
+            p.drawText(area, Qt::AlignCenter, "No readings at this time");
+        }
         const double wide = (width() - area.left()) / qMax(channels.size(), qsizetype(3));
         // The voltage on top, because the other two are often flat
         for (int i = int(channels.size()) - 1; i >= 0; i--) {
             const int channel = channels[i];
             const auto limits = range(channel);
-            const auto now = value(under ? *under : samples.back(), channel);
+            const Sample *current = under ? under : last;
+            const auto now = current ? value(*current, channel) : std::nullopt;
             const QColor colour = channel == Temperature && now ? heat(*now) : ink(channel);
             // Name and value now or under the mouse, below that the lowest and highest value
             const double left = area.left() + i * wide;
@@ -315,16 +415,18 @@ class History : public QWidget {
             p.setFont(normal);
             p.setPen(muted);
             if (!limits) {
+                if (!last)
+                    continue;
                 p.drawText(area, Qt::AlignCenter, "Not reported by this charger");
                 continue;
             }
             p.drawText(QRectF(left + 15, area.top() - 21, wide * 2, 18), Qt::AlignVCenter,
                        number(channel, limits->first) + " to " + number(channel, limits->second));
-            const Scale s = scale(channel, limits->first, limits->second, lines);
+            const Scale s = channel == Voltage ? volts : scale(channel, limits->first, limits->second, lines);
             auto y = [&](double v) { return area.bottom() - (v - s.lo) / (s.step * lines) * area.height(); };
             // The first scale on the left, the others on the right, each in the colour of its line
             p.setPen(channel == Temperature ? muted : colour);
-            for (int n = 0; n <= lines; n++) {
+            for (int n = 0; n <= whole; n++) {
                 const double v = s.lo + n * s.step, at = area.bottom() - n * area.height() / lines;
                 const QRectF box = i ? QRectF(area.right() + 5 + (i - 1) * 40, at - 9, 38, 18) : QRectF(0, at - 9, area.left() - 6, 18);
                 p.drawText(box, Qt::AlignVCenter | (i ? Qt::AlignLeft : Qt::AlignRight),
@@ -334,7 +436,7 @@ class History : public QWidget {
             if (now) {
                 p.setPen(QPen(Theme::color("white"), 2));
                 p.setBrush(colour);
-                p.drawEllipse(QPointF(under ? x(under->at) : area.right(), y(*now)), 4.5, 4.5);
+                p.drawEllipse(QPointF(x(current->at), y(*now)), 4.5, 4.5);
             }
         }
     }
@@ -359,7 +461,7 @@ class History : public QWidget {
                     if (points.back().v != v)
                         points.push_back({column + .5, v, false});
         };
-        for (auto it = since(start()); it != samples.end(); ++it) {
+        for (auto it = since(start()), stop = since(end() + 1); it != stop; ++it) {
             const auto v = value(*it, channel);
             if (!v)
                 continue;
