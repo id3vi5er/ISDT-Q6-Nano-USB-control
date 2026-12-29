@@ -35,7 +35,7 @@ Run `./Q6-Control` and choose **Control**, or run `./Q6-Control --program`. **Pr
 - **DC Power**: type a voltage (2.0 to 30.0 V) and current limit (0.2 to 5.0 A) and press Enter or **Set**. **Turn on** switches the output on with those values. While it is on, Enter or **Set** changes it live, at 5 V per second.
 - **Charge, Discharge, Storage**: choose type, cells, target and current. **Set** stores them without starting. **Start** asks for confirmation, then starts.
 - **Turn off** / **Stop** works at any time, also for tasks started on the charger. The charger's own keys keep working.
-- The bottom panel shows measured output voltage and current and the input voltage, about twice a second. On a Q6nano it also shows the temperature inside the charger.
+- The bottom panel shows measured output voltage and current in large digits, with power and input voltage below, about twice a second. On a Q6nano it also shows the temperature inside the charger.
 - Below that it counts charge (mAh), energy (Wh) and time of the running or last task. The charger does not send these over USB, so the app adds up its readings. It says so if readings are missing.
 - **Connection…** switches between the USB cable and a [Wi-Fi bridge](../../bridge/README.md), an ESP32-S3 on the charger's USB port. Both windows use the same setting. It stays locked while the output is on. A battery test ends when the connection is lost, and the charger then finishes the step it is in. So prefer the USB cable for it.
 - **History** on the right plots voltage, current and power in one diagram and the temperature in a second one below, over the last minute up to the last 24 hours. Every line has its own scale in its own colour. The buttons show or hide each one, the mouse wheel over the diagram changes the time span. The temperature line changes its colour from cool (20 °C) to hot (60 °C). Shaded areas mark a running task. Point at the plots to read all values at that time. The readings are kept only while the window is open.
@@ -52,6 +52,7 @@ The app covers up to six cells, 16 for NiMH/Cd, and a [subset of the menu](#batt
 **Battery test** measures the real capacity of a battery. It charges fully, rests 5 minutes, discharges to the end voltage, rests again, and then charges to storage voltage or fully. Each step is an ordinary program that the charger ends by itself. The app only starts the next one.
 
 - The result compares the discharged mAh with the capacity on the label: 80 % or more is **Good**, 60 % or more **Worn**, below that **Weak**. These limits are a common rule of thumb. Manufacturers often discharge to a lower voltage than this charger allows, so a new battery may read a little under 100 %.
+- The steps show how far the test is, the bar how much of the labelled capacity came out so far.
 - The internal resistance comes from the voltage drop 10 seconds after the discharge starts. It includes cables and plugs, so use it to compare tests of the same battery with the same cables.
 - With a balance lead it also names the cell with the lowest voltage at the end. Lithium packs with two or more cells need the balance lead for this test.
 - The full voltage starts at the one the charger has saved for this battery type. Li-ion goes up to 4.20 V. NiMH/Cd has no full voltage: charging ends when the voltage drops by the chosen −Δ mV per cell.

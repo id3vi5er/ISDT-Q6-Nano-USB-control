@@ -3,6 +3,7 @@
 #include "plans.h"
 #include "battery_test.h"
 #include "history.h"
+#include "views.h"
 #include <QtWidgets>
 #include <cstdio>
 #ifdef _WIN32
@@ -71,7 +72,7 @@ class Program : public QWidget {
     QLineEdit *testName;
     QSpinBox *testNominal;
     QComboBox *testType, *testCells, *testFull, *testEmpty, *testCharge, *testDischarge, *testAfter;
-    QLabel *testSteps, *testVerdict, *testResult, *countText, *route;
+    QLabel *testIntro, *testNotes, *countText, *route;
     QPushButton *testMode, *testStart, *testFolder;
     QWidget *testFields;
     std::array<std::array<Plan, 3>, 7> catalog{};
@@ -79,6 +80,8 @@ class Program : public QWidget {
     QWidget *batteryPanel, *dcPanel;
     QDoubleSpinBox *dcVoltage, *dcCurrent;
     QLabel *state, *note, *live, *title, *pack, *connection, *measured;
+    Meter *meter;
+    TestView *testView;
     QComboBox *battery, *cells, *target, *current, *profiles;
     QPushButton *modes[4], *where = nullptr, *reset, *apply, *start, *off, *reload, *save, *remove;
     QWidget *editor;
@@ -120,11 +123,13 @@ class Program : public QWidget {
                       : view ? view->describe()
                              : "Connecting…");
         live->setStyleSheet(hot || (linked() && !view->error().isEmpty()) ? "color:#b93a2b;" : "");
+        if (linked() && measures())
+            meter->show(reading.pack / 1000., reading.current / 1000.);
+        else
+            meter->show({}, {});
         measured->setText(!linked() ? ""
                           : !measures() ? "No measurements in the lab"
-                                    : QString("Output   %1 V   ·   %2 A   ·   %3 W        Input   %4 V")
-                                          .arg(reading.pack / 1000., 0, 'f', 2)
-                                          .arg(reading.current / 1000., 0, 'f', 2)
+                                    : QString("Power   %1 W        Input   %2 V")
                                           .arg(qAbs(double(reading.pack) * reading.current) / 1e6, 0, 'f', 1)
                                           .arg(reading.input / 1000., 0, 'f', 2) +
                                           (reading.temperature ? QString("        %1 °C").arg(*reading.temperature) : ""));
@@ -262,53 +267,18 @@ class Program : public QWidget {
         testMode->setEnabled(!on);
         testFields->setEnabled(!on);
         testStart->setEnabled(!on && canStart(true));
-        if (test.step() == BatteryTest::Idle) {
-            testSteps->setText("Charges the battery, discharges it and charges it again. The discharge from full to empty "
-                               "is the capacity. This takes hours. Stay with the battery.");
-            testSteps->setMinimumHeight(qMax(0, testSteps->heightForWidth(520)));
-            testVerdict->clear();
-            testResult->clear();
-            return;
-        }
-        static const char *names[] = {"", "Charge", "Rest", "Discharge", "Rest", "Charge again"};
-        QStringList lines;
-        // After a failure the last step that has readings is the one that broke off
-        const int at = test.step();
-        for (int i = 1; i <= 5; i++) {
-            if (i == 5 && test.setup.refill.mode < 0)
-                break;
-            const Count *c = i == 1 ? &test.charged : i == 3 ? &test.discharged : i == 5 ? &test.refilled : nullptr;
-            QString line = (at > i && at != BatteryTest::Failed ? "✓   " : at == i ? "▸   " : "     ") + QString(names[i]);
-            if (i == 5 && test.setup.refill.mode == 2)
-                line = line.replace("Charge again", "Storage voltage");
-            if (c && c->time)
-                line += "      " + c->describe();
-            else if (at == i && !c)
-                line += "      " + Count::clock(test.restLeft(now())) + " left";
-            lines << line;
-        }
-        testSteps->setText(lines.join('\n'));
-        const bool known = test.measured();
-        testVerdict->setText(known ? QString("%1   ·   %2 %   ·   %3 of %4 mAh")
-                                           .arg(test.verdict())
-                                           .arg(test.percent(), 0, 'f', 0)
-                                           .arg(test.discharged.charge, 0, 'f', 0)
-                                           .arg(test.setup.nominal)
-                             : test.step() == BatteryTest::Failed ? "Test stopped" : "");
-        testVerdict->setStyleSheet(!known ? "color:#a8491a;" : test.percent() >= 80 ? "color:#08765a;" : test.percent() >= 60 ? "color:#a86a00;" : "color:#b93a2b;");
-        QStringList facts;
+        const bool idle = test.step() == BatteryTest::Idle;
+        testIntro->setVisible(idle);
+        testView->setVisible(!idle);
+        testView->show(test, now());
+        QStringList notes;
         if (!test.problem.isEmpty())
-            facts << test.problem;
-        if (known && test.discharged.missed)
-            facts << QString("%1 s without readings, the real capacity is higher").arg(test.discharged.missed / 1000);
-        if (test.resistance)
-            facts << QString("Internal resistance about %1 mΩ, including cables").arg(*test.resistance, 0, 'f', 0);
-        if (auto w = test.weakest(); w && known)
-            facts << QString("Lowest cell at the end: %1, %2 mV below the highest").arg(w->first + 1).arg(w->second);
-        if (auto e = test.efficiency())
-            facts << QString("%1 % of the recharged mAh came out").arg(*e, 0, 'f', 0);
-        testResult->setText(facts.join('\n') + '\n');
-        for (auto l : {testSteps, testResult}) // wrapped labels do not ask for enough height by themselves
+            notes << test.problem;
+        if (test.measured() && test.discharged.missed)
+            notes << QString("%1 s without readings, the real capacity is higher").arg(test.discharged.missed / 1000);
+        testNotes->setText(notes.join('\n'));
+        testNotes->setVisible(!notes.isEmpty());
+        for (auto l : {testIntro, testNotes}) // wrapped labels do not ask for enough height by themselves
             l->setMinimumHeight(qMax(0, l->heightForWidth(520)));
     }
     QString testDir() const {
@@ -776,11 +746,13 @@ class Program : public QWidget {
         testDischarge->setCurrentIndex(qBound(0, settings->value("discharge", testDischarge->currentIndex()).toInt(), 9));
         testName->setText(settings->value("name").toString());
         settings->endGroup();
-        tests->addWidget(testSteps = text(""));
-        testSteps->setWordWrap(true);
-        tests->addWidget(testVerdict = text("", "section"));
-        tests->addWidget(testResult = text(""));
-        testResult->setWordWrap(true);
+        tests->addWidget(testIntro = text("Charges the battery, discharges it and charges it again. The discharge from full "
+                                          "to empty is the capacity. This takes hours. Stay with the battery."));
+        testIntro->setWordWrap(true);
+        tests->addWidget(testView = new TestView);
+        tests->addWidget(testNotes = text(""));
+        testNotes->setWordWrap(true);
+        testNotes->setStyleSheet("color:#a8491a;font-weight:600;");
         tests->addStretch();
         connect(testStart, &QPushButton::clicked, this, [this] { beginTest(); });
         connect(testFolder, &QPushButton::clicked, this, [this] {
@@ -795,16 +767,21 @@ class Program : public QWidget {
         line->addStretch();
         line->addWidget(connection = text("", "caption"));
         bottom->addLayout(line);
+        bottom->addWidget(live = text("", "summary"));
         auto now = new QHBoxLayout;
-        auto readings = new QVBoxLayout;
-        readings->addWidget(live = text("", "summary"));
-        readings->addWidget(measured = text(""));
-        readings->addWidget(countText = text(""));
-        now->addLayout(readings, 1);
+        now->setSpacing(12);
+        now->addWidget(meter = new Meter, 1);
         now->addWidget(off = btn("Turn off", "off"));
         off->setMinimumWidth(130);
+        off->setFixedHeight(meter->minimumHeight());
         off->setToolTip("Switches the output off or stops the running task");
         bottom->addLayout(now);
+        auto small = new QHBoxLayout;
+        small->addWidget(measured = text(""));
+        small->addWidget(countText = text(""), 1);
+        countText->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        countText->setWordWrap(true);
+        bottom->addLayout(small);
         main->addWidget(note = text(""));
         note->setWordWrap(true);
         note->setMinimumHeight(36);
