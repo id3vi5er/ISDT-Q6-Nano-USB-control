@@ -4,7 +4,7 @@ A patch for firmware 1.2.0.11 that lets a PC set values, start tasks and switch 
 
 | Package | Contents |
 |---|---|
-| `Q6nanoB-v1.2.0.11-usb2.fwd` | Modified, described here. In use on a charger. Fault cases only tested in emulation |
+| `Q6nanoB-v1.2.0.11-usb2.fwd` | Modified, described here. In use on a charger. Fault cases only tested in emulation. Older than the source here, see [the known fault](#known-fault) |
 | `Q6nanoB-v1.2.0.11.fwd` | Stock, as published by ISDT. The way back |
 
 Both are attached to the release. Put them in a folder named `firmware`.
@@ -37,7 +37,7 @@ Run `./Q6-Control` and choose **Control**, or run `./Q6-Control --program`. **Pr
 - **Turn off** / **Stop** works at any time, also for tasks started on the charger. The charger's own keys keep working.
 - The bottom panel shows measured output voltage and current and the input voltage, about twice a second. On a Q6nano it also shows the temperature inside the charger.
 - Below that it counts charge (mAh), energy (Wh) and time of the running or last task. The charger does not send these over USB, so the app adds up its readings. It says so if readings are missing.
-- **Connection…** switches between the USB cable and a Wi-Fi bridge, an ESP32-S3 on the charger's USB port. Both windows use the same setting. It stays locked while the output is on. A battery test ends when the connection is lost, and the charger then finishes the step it is in. So prefer the USB cable for it.
+- **Connection…** switches between the USB cable and a [Wi-Fi bridge](../../bridge/README.md), an ESP32-S3 on the charger's USB port. Both windows use the same setting. It stays locked while the output is on. A battery test ends when the connection is lost, and the charger then finishes the step it is in. So prefer the USB cable for it.
 - **History** on the right plots voltage, current and power in one diagram and the temperature in a second one below, over the last minute up to the last 24 hours. Every line has its own scale in its own colour. The buttons show or hide each one, the mouse wheel over the diagram changes the time span. The temperature line changes its colour from cool (20 °C) to hot (60 °C). Shaded areas mark a running task. Point at the plots to read all values at that time. The readings are kept only while the window is open.
 - Closing the window while the output is on asks whether to turn it off. If USB is unplugged or the app crashes, the output **stays on**. The firmware has no USB watchdog.
 
@@ -45,7 +45,7 @@ DC Power needs the balance lead unplugged. The app warns if it already measures 
 
 Without a balance lead the charger cannot balance, check or count the cells of a lithium pack. Its own screen asks for confirmation. The app gives that warning before the start and answers the question only if you accepted it. With a balance lead the charger uses its own cell count. If that differs from yours, nothing starts.
 
-The app covers up to six cells and a subset of the menu, based on [ISDT's battery table](https://www.isdt.co/down/pdf/Q6nano_EN.pdf#page=5). It leaves out ULiHV, nickel charging, storage for nickel or lead-acid, and Destroy. Check settings against the battery label and stay with the charger.
+The app covers up to six cells, 16 for NiMH/Cd, and a [subset of the menu](#battery-types). It leaves out storage for nickel or lead-acid, and Destroy. Check settings against the battery label and stay with the charger.
 
 ### Battery test
 
@@ -59,7 +59,7 @@ The app covers up to six cells and a subset of the menu, based on [ISDT's batter
 - Keep the window open and stay with the charger. **Stop test** ends it at any time. If the app or USB fails, the charger finishes its current step on its own, and the test does not go on.
 - Results are added to `Documents/Q6 Control/battery-tests.csv`, with one more file of readings per test.
 
-Try it without a charger: `./Q6-Control --lab-battery` opens the lab with a simulated battery whose time runs 60 times faster. `--battery-test` runs the whole test on it. Both need the Q6nano firmware files. **Not tried with a real battery yet.**
+Try it without a charger: `./Q6-Control --lab-battery` opens the lab with a simulated battery that runs much faster than real time. `--battery-test` runs the whole test on it. Both need the Q6nano firmware files. **Not tried with a real battery yet.**
 
 ## Q6nano
 
@@ -127,7 +127,6 @@ Whether the chip is read-protected is unknown. Check that first and save the who
 
 Addresses in this section are those of the Q6nanoB.
 
-
 `build.py` changes three four-byte instructions in the stock image and appends the code from `remote.c` at `0x42D00`, inside the application region `0x4000`-`0x78000`.
 
 | Site | Original role | Now also |
@@ -135,6 +134,8 @@ Addresses in this section are those of the Q6nanoB.
 | `0x1A094` | Create the display task | Clears a 64-byte mailbox at `0x1FFFF000`, in SRAM the stock image never uses |
 | `0x1DA7A` | Unknown USB command | Answers the messages below, files a request in the mailbox |
 | `0x267B2` | Read a key | Carries out the request in the display task |
+
+### Battery types
 
 Target values for each battery type, in V per cell. All of them are values the charger's own menu offers:
 
@@ -148,7 +149,19 @@ Target values for each battery type, in V per cell. All of them are values the c
 | NiMH/Cd | −Δ 3–15 mV | 0.90–1.20 | – | 1–16, charging: counted by the charger |
 | ULiHV | 4.35–4.45 | 3.40–3.60 | 3.70–4.10 | 1–6 |
 
-Firmware packages built before this table refuse Li-ion above 4.10 V, NiMH/Cd charging and ULiHV. They also have a fault: after an earlier run, replying to the balance lead question from the PC could also trigger the charger's "Restore Settings?" question. A confirmation then reset the saved settings.
+Packages built before December 29, 2026 refuse Li-ion above 4.10 V, NiMH/Cd charging, nickel below 1.10 V or above six cells, and ULiHV. For 4.20 V Li-ion cells choose LiPo there.
+
+### Known fault
+
+Packages built before December 29, 2026, also the released Q6nanoB one, handle the question about the missing balance lead wrongly once something ran since power-on. The charger closes the question only after it has gone back to its home screen, and then takes it for "Restore Settings?".
+
+- Accepted from the PC, the task starts with the right values, but the charger also resets its saved settings.
+- Refused or turned off from the PC, it opens a menu that was never built. The emulator crashes there.
+- The battery test with a single lithium cell and no balance lead runs into this in its second step.
+
+Answer the question with the charger's keys, or plug in the balance lead, then it does not ask. The corrected patch closes the question itself, as the keys do. `test_remote.py` covers it. The correction has not been on a charger.
+
+### Safety checks
 
 Everything goes through the stock routines that the menus use, so the charger's own checks, limits, error pages and saved settings stay in force. The firmware checks all values itself. It does not act during start-up, self-test, calibration, factory pages or a lasting fault. Turning off works on every page. A request not carried out within 2 seconds expires, except Off.
 

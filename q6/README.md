@@ -1,6 +1,6 @@
 # Q6 Control
 
-Native desktop app for the ISDT Q6 Nano B running firmware 1.2.0.11 and the first Q6 Nano (model `Q6nano`) running firmware 1.1.0.12. It connects directly to USB HID device `28e9:028a`. Close ISD Go and any other charger tools first. Use your normal desktop account.
+Native desktop app for the ISDT Q6 Nano B running firmware 1.2.0.11 and the first Q6 Nano (model `Q6nano`) running firmware 1.1.0.12. It connects directly to USB HID device `28e9:028a`, or over Wi-Fi to a [bridge](../bridge/README.md) that does. **Connection…** chooses between them, `--bridge HOST` uses a bridge for one run. Close ISD Go and any other charger tools first. Use your normal desktop account.
 
 ```bash
 ./Q6-Control --check
@@ -13,7 +13,7 @@ For an offline tour run `./Q6-Control --demo`. The demo never opens USB. [View t
 
 ## Control over USB
 
-With the [modified firmware](extension/README.md#upload) installed, choose **Control** in the dashboard or run `./Q6-Control --program`. Set DC voltage and current, turn the output on and off, and start or stop battery programs without touching the charger. The dashboard disconnects while that window is open, since only one can use USB. **Program lab** (`--lab`) is the same window on an emulated charger. See [how to use it](extension/README.md#use) and the [DC Power preview](../q6-dc-preview.png).
+With the [modified firmware](extension/README.md#upload) installed, choose **Control** in the dashboard or run `./Q6-Control --program`. Set DC voltage and current, turn the output on and off, and start or stop battery programs without touching the charger. The dashboard disconnects while that window is open, since only one can use the connection. **Program lab** (`--lab`) is the same window on an emulated charger. See [how to use it](extension/README.md#use) and the [DC Power preview](../q6-dc-preview.png).
 
 ## What the stock firmware controls do
 
@@ -31,7 +31,7 @@ The readings and commands were inferred from firmware and tested with simulated 
 
 ## Build and test
 
-From the repository's top directory, run `make -C q6 check` with a C++20 compiler, Qt 6 Widgets development files, Linux HID headers, pkg-config and Make. This builds `Q6-Control` and runs the offline tests. They cover framing, checksums, identity checks, decoding, CSV, disconnects, simulated acknowledgements and blocking a restart with cell voltage present. A Linux socket pair exercises the same nonblocking I/O loop as USB. Device discovery and HID ioctls require real hardware.
+From the repository's top directory, run `make -C q6 check` with a C++20 compiler, Qt 6 Widgets and Network development files, Linux HID headers, pkg-config and Make. This builds `Q6-Control` and runs the offline tests. They cover framing, checksums, identity checks, decoding, CSV, disconnects, simulated acknowledgements and blocking a restart with cell voltage present. A Linux socket pair exercises the same nonblocking I/O loop as USB, and a small local server plays the Wi-Fi bridge. Device discovery and HID ioctls require real hardware.
 
 ## Firmware reference
 
