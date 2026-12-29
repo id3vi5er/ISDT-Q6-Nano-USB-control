@@ -677,17 +677,19 @@ static void historyTest() {
     auto expect = [](bool ok) { require(ok, "History test failed"); };
     History h;
     h.resize(480, 400);
-    expect(!h.range());
+    for (int c = 0; c < History::Channels; c++)
+        h.show(c, c == History::Voltage);
+    expect(!h.range(History::Voltage));
     h.grab(); // nothing to draw yet
-    // Nine hours, twice a second: 12 V with one dip of a single reading three hours before the end
-    const qint64 end = 9 * 3600000LL, dip = end - 3 * 3600000LL;
-    for (qint64 t = 0; t <= end; t += 500)
-        h.add({t, t == dip ? 7000 : 12000 + int(t / 500 % 3), -1500, {}, t > end - 600000 ? 3 : -1});
-    expect(h.size() >= 8 * 7200 && h.size() <= 8 * 7200 + 1201); // older readings are gone
+    // 26 hours, once a second: 12 V with one dip of a single reading three hours before the end
+    const qint64 end = 26 * 3600000LL, dip = end - 3 * 3600000LL;
+    for (qint64 t = 0; t <= end; t += 1000)
+        h.add({t, t == dip ? 7000 : 12000 + int(t / 1000 % 3), -1500, {}, t > end - 600000 ? 3 : -1});
+    expect(h.size() >= 86400 && h.size() <= 86400 + 601); // older readings are gone
     const std::pair flat{12., 12.002}, dipped{7., 12.002};
     for (int i = 0; i < int(std::size(History::spans)); i++) {
         h.setSpan(i);
-        expect(h.range() == (History::spans[i].seconds >= 3 * 3600 ? dipped : flat));
+        expect(h.range(History::Voltage) == (History::spans[i].seconds >= 3 * 3600 ? dipped : flat));
         // Even in the widest view the dip must reach the lower part of the plot
         if (History::spans[i].seconds >= 3 * 3600) {
             auto image = h.grab().toImage();
@@ -695,16 +697,91 @@ static void historyTest() {
             const double scale = image.width() / 480.;
             for (int px = int(60 * scale); px < int(440 * scale); px++) {
                 auto c = image.pixelColor(px, int(300 * scale));
-                low |= c.red() < 60 && c.green() > 90;
+                low |= c.red() < 90 && c.blue() > 170;
             }
             expect(low);
         }
     }
-    h.setChannel(History::Current);
-    expect(h.range() == std::pair{-1.5, -1.5});
-    h.setChannel(History::Temperature);
-    expect(!h.range()); // this charger reports none
+    expect(h.range(History::Current) == std::pair{-1.5, -1.5} && h.range(History::Power)->first == 10.5);
+    expect(!h.range(History::Temperature)); // none reported
+    expect(History::heat(10) == History::heat(20) && History::heat(90) == History::heat(60) && History::heat(25) != History::heat(55));
+    for (int c = 0; c < History::Channels; c++)
+        h.show(c, true);
     h.grab();
+}
+// The order of the steps and the sums, with made-up readings of a battery that gives 1 A for exactly one hour
+static void batteryLogicTest() {
+    auto expect = [](bool ok, int line) {
+        require(ok, qUtf8Printable(QString("Battery test logic failed in line %1").arg(line)));
+    };
+    const BatteryTest::Setup setup{"", 1250, {0, 1, 2, 4200, 1000}, {1, 1, 2, 3300, 1000}, {0, 1, 2, 4200, 1000}};
+    BatteryTest t;
+    qint64 at = 0;
+    Status s;
+    Reading r;
+    r.temperature = 30;
+    auto tick = [&](int ms = 500) { return t.tick(at += ms, s, r, true); };
+    auto run = [&](const Plan &p, int seconds, int ma, int mv) {
+        expect(tick() == BatteryTest::Start && t.plan() == p, __LINE__);
+        expect(t.tick(at, s, r, false) == BatteryTest::Nothing, __LINE__); // the request is on its way
+        s.running = 3;
+        s.task = p;
+        r.current = ma, r.pack = mv;
+        for (int i = 0; i <= seconds * 2; i++)
+            expect(tick() == BatteryTest::Nothing, __LINE__);
+    };
+    auto complete = [&] {
+        s.running = 6;
+        expect(tick() == BatteryTest::TurnOff && tick() == BatteryTest::Nothing, __LINE__);
+        s.running = 0;
+        expect(tick() == BatteryTest::Nothing, __LINE__);
+        r.current = 0;
+    };
+    auto wait = [&] {
+        for (int i = 0; i < 598; i++)
+            expect(tick() == BatteryTest::Nothing, __LINE__);
+    };
+    t.begin(setup, 0);
+    run(setup.charge, 1800, 1000, 8000);
+    complete();
+    expect(t.step() == BatteryTest::RestFull && qAbs(t.charged.charge - 500) < .5 && qAbs(t.charged.energy - 4000) < 4, __LINE__);
+    r.pack = 8350;
+    wait();
+    expect(tick() == BatteryTest::Nothing, __LINE__);
+    r.cells = {4110, 4090};
+    run(setup.discharge, 3600, -1000, 8200);
+    r.cells = {3420, 3310};
+    tick();
+    complete();
+    expect(t.measured() && qAbs(t.discharged.charge - 1000) < 1 && qAbs(t.percent() - 80) < .1 && t.verdict() == "Good", __LINE__);
+    expect(t.resistance && qAbs(*t.resistance - 150) < .1 && t.weakest() == std::pair{1, 110}, __LINE__);
+    // A gap in the readings is reported, not guessed. A stop on the charger ends the test but keeps the capacity.
+    wait();
+    expect(tick() == BatteryTest::Nothing, __LINE__);
+    run(setup.refill, 60, 1000, 8000);
+    tick(60000);
+    expect(t.refilled.missed == 60000 && qAbs(t.refilled.charge - 16.7) < .3, __LINE__);
+    s.running = 0;
+    tick();
+    expect(t.step() == BatteryTest::Failed && t.measured() && !t.efficiency(), __LINE__);
+    // Reasons to switch off: a lost balance lead and a cell far below the end voltage
+    for (bool lead : {true, false}) {
+        s = {}, r.cells = {};
+        t.begin(setup, at);
+        run(setup.charge, 5, 1000, 8000);
+        if (lead) {
+            s.noLead = true;
+            expect(tick() == BatteryTest::TurnOff && t.step() == BatteryTest::Failed, __LINE__);
+            continue;
+        }
+        complete();
+        wait();
+        tick();
+        run(setup.discharge, 5, -1000, 8000);
+        r.cells = {3500, 3000};
+        expect(tick() == BatteryTest::Nothing && tick(4000) == BatteryTest::Nothing && tick(6000) == BatteryTest::TurnOff, __LINE__);
+        expect(!t.measured(), __LINE__);
+    }
 }
 static void tests() {
     auto expect = [](bool ok) { require(ok, "Self-test failed"); };
@@ -827,13 +904,17 @@ int main(int argc, char **argv) {
          preview = args.contains("--preview");
     bool lab = args.contains("--lab") || args.contains("--lab-test"), program = args.contains("--program"),
          labTest = args.contains("--lab-test"), older = lab && args.removeAll("Q6nano") > 0;
+    const bool batteryTest = args.contains("--battery-test"), battery = batteryTest || args.contains("--lab-battery");
+    lab |= battery;
+    labTest |= batteryTest;
     bool help = args.size() == 1 && (args.first() == "-h" || args.first() == "--help");
     if (args.size() > 1 ||
         (!args.empty() && !lab && !program && !check && !self && !preview && !args.contains("--demo"))) {
         (help ? std::cout : std::cerr)
-            << "Q6-Control [--lab | --program | --demo | --check | --self-test | --preview]\n"
+            << "Q6-Control [--lab | --lab-battery | --program | --demo | --check | --self-test | --preview]\n"
                "  No option    Open the USB dashboard for Q6nanoB 1.2.0.11 and Q6nano 1.1.0.12\n"
                "  --lab        Edit and test programs in the offline lab. Add Q6nano for that model\n"
+               "  --lab-battery  The lab for the Q6nano with a simulated battery, 60 times faster\n"
                "  --program    Set values, start tasks and switch the output over USB\n"
                "  --demo       Use simulated data without USB\n"
                "  --check      Query the charger once without changing settings\n"
@@ -851,7 +932,7 @@ int main(int argc, char **argv) {
     app.setStyle("Fusion");
     app.setApplicationName("Q6 Control");
     if (lab || program) {
-        Program panel(lab, labTest, older ? "Q6nano" : "Q6nanoB");
+        Program panel(lab, labTest, older || battery ? "Q6nano" : "Q6nanoB", batteryTest ? 200 : battery ? 60 : 0);
         panel.show();
         return app.exec();
     }
@@ -859,6 +940,7 @@ int main(int argc, char **argv) {
         try {
             tests();
             historyTest();
+            batteryLogicTest();
             q6::testTransport();
         } catch (const std::exception &e) {
             qCritical() << e.what();

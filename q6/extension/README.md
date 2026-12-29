@@ -36,7 +36,8 @@ Run `./Q6-Control` and choose **Control**, or run `./Q6-Control --program`. **Pr
 - **Charge, Discharge, Storage**: choose type, cells, target and current. **Set** stores them without starting. **Start** asks for confirmation, then starts.
 - **Turn off** / **Stop** works at any time, also for tasks started on the charger. The charger's own keys keep working.
 - The bottom panel shows measured output voltage and current and the input voltage, about twice a second. On a Q6nano it also shows the temperature inside the charger.
-- **History** on the right plots voltage, current or temperature over the last minute up to the last 8 hours, in every mode. Shaded areas mark a running task. Point at the line for exact values. The readings are kept only while the window is open.
+- Below that it counts charge (mAh), energy (Wh) and time of the running or last task. The charger does not send these over USB, so the app adds up its readings. It says so if readings are missing.
+- **History** on the right plots voltage, current, power and temperature above each other, over the last minute up to the last 24 hours. The buttons show or hide each one. The temperature line changes its colour from cool (20 °C) to hot (60 °C). Shaded areas mark a running task. Point at the plots to read all values at that time. The readings are kept only while the window is open.
 - Closing the window while the output is on asks whether to turn it off. If USB is unplugged or the app crashes, the output **stays on**. The firmware has no USB watchdog.
 
 DC Power needs the balance lead unplugged. The app warns if it already measures 1 V or more at the output.
@@ -44,6 +45,20 @@ DC Power needs the balance lead unplugged. The app warns if it already measures 
 Without a balance lead the charger cannot balance, check or count the cells of a lithium pack. Its own screen asks for confirmation. The app gives that warning before the start and answers the question only if you accepted it. With a balance lead the charger uses its own cell count. If that differs from yours, nothing starts.
 
 The app covers up to six cells and a subset of the menu, based on [ISDT's battery table](https://www.isdt.co/down/pdf/Q6nano_EN.pdf#page=5). It leaves out ULiHV, nickel charging, storage for nickel or lead-acid, and Destroy. Check settings against the battery label and stay with the charger.
+
+### Battery test
+
+**Battery test** measures the real capacity of a battery. It charges fully, rests 5 minutes, discharges to the end voltage, rests again, and then charges to storage voltage or fully. Each step is an ordinary program that the charger ends by itself. The app only starts the next one.
+
+- The result compares the discharged mAh with the capacity on the label: 80 % or more is **Good**, 60 % or more **Worn**, below that **Weak**. These limits are a common rule of thumb. Manufacturers often discharge to a lower voltage than this charger allows, so a new battery may read a little under 100 %.
+- The internal resistance comes from the voltage drop 10 seconds after the discharge starts. It includes cables and plugs, so use it to compare tests of the same battery with the same cables.
+- With a balance lead it also names the cell with the lowest voltage at the end. Lithium packs with two or more cells need the balance lead for this test.
+- The charger's Li-ion type ends at 4.10 V per cell. For common 4.20 V cells such as 18650 choose LiPo.
+- Discharging uses at most 1 A, so a 5000 mAh pack takes 5 hours or more for this step alone.
+- Keep the window open and stay with the charger. **Stop test** ends it at any time. If the app or USB fails, the charger finishes its current step on its own, and the test does not go on.
+- Results are added to `Documents/Q6 Control/battery-tests.csv`, with one more file of readings per test.
+
+Try it without a charger: `./Q6-Control --lab-battery` opens the lab with a simulated battery whose time runs 60 times faster. `--battery-test` runs the whole test on it. Both need the Q6nano firmware files. **Not tried with a real battery yet.**
 
 ## Q6nano
 
