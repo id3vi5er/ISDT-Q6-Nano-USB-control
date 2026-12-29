@@ -61,7 +61,7 @@ The SmartLink writer and reader are at `0x1BD5E` and `0x1BDC2`. Each 64-byte HID
 
 The Q6nano answers `00` with `01 90 EE 01`. It ignores `DE`. Its reply to `06 00` also holds the output voltage at offset 8. Its reply to `E4` is 26 bytes: input voltage 2, current without direction 4, output voltage 8, cells from 14.
 
-The Q6nano also answers `22` plus four bytes (`0x0801CEB4`), but **this is not a plain query**. It puts the charger in a manual test mode, where the four bytes switch the power stage. The mode stays until a restart (`FC CA`). The app does not use it. The reply is `23` and 36 bytes. Offsets in those 36 bytes: flags 0, input voltage 4, raw voltage reference 6, internal supply in mV 14, two more measurements 20 and 24, temperature in °C 28, one status bit 30. Sent once with four zero bytes and no battery: it read 32 °C, the output stayed at 0 V, and the restart brought the charger back.
+The Q6nano also answers `22` plus four bytes (`0x0801CEB4`), but **this is not a plain query**. It puts the charger in a manual test mode, where the four bytes switch the power stage. The mode stays until a restart (`FC CA`). The app does not use it. The reply is `23` and 36 bytes. Offsets in those 36 bytes: flags 0, input voltage 4, raw voltage reference 6, internal supply in mV 14, two more measurements 20 and 24, temperature in °C 28, one status bit 30. Tried without a battery and with four zero bytes: it read 32 °C, the output stayed at 0 V, and the restart brought the charger back.
 
 To inspect the dispatch table, run
 
