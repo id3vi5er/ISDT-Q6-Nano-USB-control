@@ -1,5 +1,6 @@
 #pragma once
 #include "battery_test.h"
+#include "remaining.h"
 #include "theme.h"
 #include <QtWidgets>
 
@@ -67,7 +68,8 @@ class Meter : public QWidget {
 class TestView : public QWidget {
     BatteryTest test;
     qint64 at = 0;
-    static constexpr int stepsHeight = 82, resultTop = 98, tilesTop = 164;
+    std::optional<qint64> remaining; // ms, estimated
+    static constexpr int resultTop = 98, tilesTop = 164;
 
     static QString amount(double mAh) { return QString::number(mAh, 'f', mAh < 100 ? 1 : 0); }
     static QColor ink(double percent) {
@@ -164,7 +166,7 @@ class TestView : public QWidget {
         const QRectF head(left, resultTop - 2, right - left, 20);
         put(p, head, Qt::AlignLeft | Qt::AlignVCenter, 16, colour,
             known   ? test.verdict()
-            : under ? "Measuring\u2026"
+            : under ? (remaining ? "Measuring, " + Remaining::describe(*remaining) : QString("Measuring\u2026"))
             : test.step() == BatteryTest::Failed ? "No result, the test stopped" : "Known after the discharge", true);
         if (known || under)
             put(p, head, Qt::AlignRight | Qt::AlignVCenter, 14, dark,
@@ -221,9 +223,10 @@ class TestView : public QWidget {
         setAccessibleName("Battery test");
         setStyleSheet("background:transparent;");
     }
-    void show(const BatteryTest &t, qint64 now) {
+    void show(const BatteryTest &t, qint64 now, std::optional<qint64> discharging) {
         test = t;
         at = now;
+        remaining = discharging;
         setAccessibleDescription(describe());
         update();
     }
@@ -237,6 +240,8 @@ class TestView : public QWidget {
             all << QString("%1, %2 %, %3 of %4 mAh").arg(test.verdict()).arg(test.percent(), 0, 'f', 0).arg(amount(test.discharged.charge)).arg(test.setup.nominal);
         else if (test.step() == BatteryTest::Failed)
             all << "Test stopped";
+        else if (test.step() == BatteryTest::Discharge && remaining)
+            all << Remaining::describe(*remaining);
         for (const Tile &t : tiles())
             if (t.value != "\u2013")
                 all << t.name.toLower() + " " + t.value + ", " + t.more;

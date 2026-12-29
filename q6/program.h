@@ -64,6 +64,11 @@ class Program : public QWidget {
     History *history;
     Count count; // charge and energy of the running or last task
     int counted = -1; // its mode
+    Remaining untilEmpty; // of a discharge
+    int resting = 0;      // last output voltage without a task
+    std::optional<qint64> discharging() const {
+        return linked() && counting && counted == 1 ? untilEmpty.time(now()) : std::nullopt;
+    }
     bool counting = false, seen = false; // seen: there were readings since connecting
     BatteryTest test;
     qint64 cellsAt = 0, curveAt = 0, simulatedTime = 0;
@@ -128,7 +133,7 @@ class Program : public QWidget {
         connection->setText(closed ? "Offline" : loading ? "Reading programs…" : order ? "Sending…" : "Connected");
         state->setText(offline ? "SIMULATED CHARGER" : "ON CHARGER");
         live->setText(closed ? (offline ? "Lab disconnected" : "Disconnected")
-                      : view ? view->describe()
+                      : view ? view->describe() + (discharging() ? "   ·   " + Remaining::describe(*discharging()) : QString())
                              : "Connecting…");
         live->setStyleSheet(hot || (linked() && !view->error().isEmpty()) ? Theme::css("color:#b93a2b;") : "");
         if (linked() && measures())
@@ -308,7 +313,7 @@ class Program : public QWidget {
         const bool idle = test.step() == BatteryTest::Idle;
         testIntro->setVisible(idle);
         testView->setVisible(!idle);
-        testView->show(test, now());
+        testView->show(test, now(), discharging());
         QStringList notes;
         if (!test.problem.isEmpty())
             notes << test.problem;
@@ -1306,9 +1311,16 @@ class Program : public QWidget {
             count = {};
             count.partial = !seen;
             counted = mode;
+            untilEmpty.begin(view->task, seen ? resting : 0, test.running() ? test.setup.nominal : 0);
         }
-        if (on)
+        if (on) {
             count.add(now(), reading.current, reading.pack, gap());
+            if (mode == 1 && !count.missed)
+                untilEmpty.add(now(), count.charge, reading.current, reading.pack);
+            else
+                untilEmpty = {}; // charge is missing in the sum
+        } else
+            resting = reading.pack;
         counting = on;
         seen = true;
     }

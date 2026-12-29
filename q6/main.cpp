@@ -753,6 +753,55 @@ static void historyTest() {
     expect(wheel(120 * 50) == 0 && wheel(-120 * 50) == last);
 }
 // The order of the steps and the sums, with made-up readings of a battery that gives 1 A for exactly one hour
+// Discharges of made-up batteries whose curves are not among those of the estimate
+static void remainingTest() {
+    auto expect = [](bool ok, QString what) { require(ok, qUtf8Printable("Remaining time: " + what)); };
+    const std::vector<double> level{0, .08, .2, .45, .7, .9, 1};
+    struct Cell {
+        std::vector<double> mv;
+        double capacity, resistance, start; // mAh, mΩ, 0 to 1
+        int cells, label, ma;
+        double limit; // allowed error as part of the whole time
+    };
+    for (const Cell &c : {Cell{{2950, 3350, 3580, 3700, 3890, 4060, 4195}, 2400, 90, 1, 1, 3000, 1000, .1},
+                          Cell{{3050, 3540, 3660, 3790, 3930, 4080, 4200}, 1450, 45, 1, 3, 2200, 1000, .3}, // worn and unusual, the kind that it gets wrong
+                          Cell{{2900, 3300, 3490, 3640, 3850, 4055, 4190}, 2900, 240, 1, 1, 3000, 500, .1},
+                          Cell{{3000, 3400, 3600, 3730, 3900, 4070, 4200}, 2000, 70, .95, 2, 0, 1000, .1}}) {
+        auto rested = [&](double s) {
+            size_t i = 1;
+            while (i + 1 < level.size() && s > level[i])
+                i++;
+            return c.mv[i - 1] + (c.mv[i] - c.mv[i - 1]) * (s - level[i - 1]) / (level[i] - level[i - 1]);
+        };
+        Remaining r;
+        r.begin({1, 1, c.cells, 3300, c.ma}, qRound(rested(c.start) * c.cells), c.label);
+        std::vector<std::pair<qint64, std::optional<qint64>>> said;
+        qint64 at = 0;
+        double drawn = 0;
+        for (;; at += 5000, drawn += c.ma * 5 / 3600.) {
+            const double mv = rested(c.start - drawn / c.capacity) - c.ma * c.resistance / 1000;
+            if (mv <= 3300)
+                break;
+            r.add(at, drawn, -c.ma, qRound(mv * c.cells));
+            said.push_back({at, r.time(at)});
+        }
+        expect(!said[10].second, "said something right after the start.");
+        for (double part : {.5, .7, .9, .98}) {
+            const auto &[when, left] = said[size_t(said.size() * part)];
+            expect(left.has_value() || part < .6, QString("nothing at %1.").arg(part));
+            expect(!left || qAbs(double(*left - (at - when))) < c.limit * at,
+                   QString("%1 instead of %2 s at %3.").arg(left.value_or(0) / 1000).arg((at - when) / 1000).arg(part));
+        }
+    }
+    Remaining r;
+    for (const Plan &p : {Plan{0, 1, 1, 4200, 1000}, Plan{1, 5, 1, 1000, 500}, Plan{1, 3, 1, 3000, 500}}) {
+        r.begin(p, 4100);
+        expect(!r.possible(), "estimates something it cannot know.");
+    }
+    expect(Remaining::describe(95 * 60000) == "about 1:35 h left" && Remaining::describe(47 * 60000) == "about 45 min left" &&
+               Remaining::describe(59 * 60000) == "about 1:00 h left" && Remaining::describe(8 * 60000) == "about 8 min left" &&
+               Remaining::describe(10000) == "almost done", "wrong words.");
+}
 static void batteryLogicTest() {
     auto expect = [](bool ok, int line) {
         require(ok, qUtf8Printable(QString("Battery test logic failed in line %1").arg(line)));
@@ -1076,6 +1125,7 @@ int main(int argc, char **argv) {
             tests();
             historyTest();
             batteryLogicTest();
+            remainingTest();
             q6::testTransport();
             linkTest();
         } catch (const std::exception &e) {

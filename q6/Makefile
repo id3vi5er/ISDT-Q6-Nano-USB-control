@@ -1,7 +1,7 @@
 CXX ?= g++
 CXXFLAGS += -std=c++20 -O2 -Wall -Wextra -Wpedantic
 QT := $(shell pkg-config --cflags --libs Qt6Widgets Qt6Network)
-../Q6-Control: main.cpp program.h history.h views.h theme.h battery_test.h plans.h protocol.h usb.h link.h transport_test.h
+../Q6-Control: main.cpp program.h history.h views.h theme.h remaining.h battery_test.h plans.h protocol.h usb.h link.h transport_test.h
 	$(CXX) $(CXXFLAGS) main.cpp -o $@ $(QT)
 check: ../Q6-Control
 	QT_QPA_PLATFORM=offscreen ../Q6-Control --self-test
