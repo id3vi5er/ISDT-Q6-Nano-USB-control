@@ -3,6 +3,10 @@
 *.bin
 *.tar.gz
 __pycache__/
+/bridge/test/build/
+/bridge/.pio/
+/bridge/managed_components/
+/bridge/sdkconfig.q6bridge
 /build/
 /dist/
 /.venv/
