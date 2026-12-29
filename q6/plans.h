@@ -11,23 +11,31 @@ struct Plan {
     static QString battery(int n) {
         return QStringList{"LiHV", "LiPo", "Li-ion", "LiFe", "Pb", "NiMH/Cd", "ULiHV"}.value(n, "Unknown");
     }
+    static constexpr int nickel = 5;
+    bool lithium() const { return !dc() && (chemistry < 4 || chemistry == 6); }
+    // A charger cannot see a full nickel battery by its voltage. It waits until the voltage falls a little again.
+    bool peak() const { return mode == 0 && chemistry == nickel; }
+    int maxCells() const { return chemistry == nickel ? 16 : 6; }
+    int step() const { return peak() ? 1 : 10; }
+    QString goal() const { return goal(target); }
+    QString goal(int mv) const { return peak() ? QString("−Δ %1 mV").arg(mv) : volts(mv); }
     static QString volts(int n) { return QString::number(n / 1000., 'f', 2) + " V"; }
     static QString amps(int n) { return QString::number(n / 1000., 'f', 1) + " A"; }
     bool dc() const { return mode == 3; }
     QString describe() const {
         if (dc())
             return QString("DC Power   ·   %1 output   ·   %2 limit").arg(volts(target), amps(current));
-        return QString("%1   ·   %2   ·   %3S   ·   %4/cell   ·   %5")
-            .arg(task(mode), battery(chemistry), QString::number(cells), volts(target), amps(current));
+        return QString("%1   ·   %2   ·   %3   ·   %4/cell   ·   %5")
+            .arg(task(mode), battery(chemistry), peak() ? "Auto" : QString("%1S").arg(cells), goal(), amps(current));
     }
-    // Intersect the menu steps with the Q6 Nano manual's battery table.
-    // Nickel charging uses a different parameter (delta peak).
+    // Values in mV per cell that the charger's own menu offers, without its higher charge and lower discharge
+    // voltages. Nickel charging has the voltage drop instead (delta peak).
     std::pair<int, int> range() const {
-        static constexpr int limits[3][6][2] = {
-            {{4250, 4350}, {4100, 4200}, {4000, 4100}, {3550, 3650}, {2000, 2400}, {0, 0}},
-            {{3400, 3600}, {3300, 3500}, {3200, 3400}, {2900, 3100}, {1900, 1900}, {1100, 1200}},
-            {{3650, 4050}, {3600, 4000}, {3500, 3900}, {3100, 3500}, {0, 0}, {0, 0}}};
-        if (mode < 0 || mode >= 3 || chemistry < 0 || chemistry >= 6)
+        static constexpr int limits[3][7][2] = {
+            {{4250, 4350}, {4100, 4200}, {4000, 4200}, {3550, 3650}, {2000, 2400}, {3, 15}, {4350, 4450}},
+            {{3400, 3600}, {3300, 3500}, {3200, 3400}, {2900, 3100}, {1900, 1900}, {900, 1200}, {3400, 3600}},
+            {{3650, 4050}, {3600, 4000}, {3500, 3900}, {3100, 3500}, {0, 0}, {0, 0}, {3700, 4100}}};
+        if (mode < 0 || mode >= 3 || chemistry < 0 || chemistry >= 7)
             return {0, 0};
         const auto &r = limits[mode][chemistry];
         return {r[0], r[1]};
@@ -37,13 +45,18 @@ struct Plan {
             return chemistry == 0 && cells == 0 && target >= 2000 && target <= 30000 && current >= 200 &&
                    current <= 5000 && target % 100 == 0 && current % 100 == 0;
         auto [lo, hi] = range();
-        return lo && cells >= 1 && cells <= 6 && target >= lo && target <= hi && target % 10 == 0 &&
+        return lo && cells >= 1 && cells <= maxCells() && target >= lo && target <= hi && target % step() == 0 &&
                current >= 100 && current <= (mode == 1 ? 1000 : 8000) && current % 100 == 0;
+    }
+    // Package versions before these were added refuse them
+    bool recent() const {
+        return !dc() && (chemistry == 6 || peak() || (chemistry == nickel && (target < 1100 || cells > 6)) ||
+                         (mode == 0 && chemistry == 2 && target > 4100));
     }
     // The charger's own full-charge defaults sit 5 mV above a menu step.
     Plan rounded() const {
         Plan p = *this;
-        p.target -= dc() ? 0 : p.target % 10;
+        p.target -= dc() ? 0 : p.target % step();
         return p;
     }
 };

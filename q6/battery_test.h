@@ -129,7 +129,7 @@ class BatteryTest {
             launched = true;
             return Start;
         }
-        if (s.running && (s.task.mode != p.mode || s.task.cells != p.cells || s.task.chemistry != p.chemistry)) {
+        if (s.running && (s.task.mode != p.mode || (s.task.cells != p.cells && !p.peak()) || s.task.chemistry != p.chemistry)) {
             stop("Another task was started on the charger.");
             return Nothing;
         }
@@ -150,7 +150,7 @@ class BatteryTest {
             }
             return Nothing;
         }
-        if (s.noLead && p.chemistry < 4 && p.cells > 1) {
+        if (s.noLead && p.lithium() && p.cells > 1) {
             stop("The balance lead came off.");
             return TurnOff;
         }

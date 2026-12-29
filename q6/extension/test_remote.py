@@ -5,9 +5,9 @@ import traceback
 from concurrent.futures import ProcessPoolExecutor
 from emulate import *
 
-RANGES = {0: [(4250, 4350), (4100, 4200), (4000, 4100), (3550, 3650), (2000, 2400)],
-          1: [(3400, 3600), (3300, 3500), (3200, 3400), (2900, 3100), (1900, 1900), (1100, 1200)],
-          2: [(3650, 4050), (3600, 4000), (3500, 3900), (3100, 3500)]}
+RANGES = {0: [(4250, 4350), (4100, 4200), (4000, 4200), (3550, 3650), (2000, 2400), None, (4350, 4450)],
+          1: [(3400, 3600), (3300, 3500), (3200, 3400), (2900, 3100), (1900, 1900), (900, 1200), (3400, 3600)],
+          2: [(3650, 4050), (3600, 4000), (3500, 3900), (3100, 3500), None, None, (3700, 4100)]}
 
 
 def go(q, page, sub=0):
@@ -151,17 +151,25 @@ def dc_live(new):
 def battery_values(new):
     q = new()
     for mode, rows in RANGES.items():
-        for chem, (lo, hi) in enumerate(rows):
-            for mv, cells, ma in ((lo, 1, 100), (hi, 6, 1000 if mode == 1 else 8000), ((lo + hi) // 20 * 10, 3, 700)):
+        for chem, row in enumerate(rows):
+            if not row: continue
+            (lo, hi), most = row, 16 if chem == 5 else 6
+            for mv, cells, ma in ((lo, 1, 100), (hi, most, 1000 if mode == 1 else 8000), ((lo + hi) // 20 * 10, 3, 700)):
                 p = dict(mode=mode, chem=chem, cells=cells, mv=mv, ma=ma)
                 check(q.send(SET, **p), result=DONE, page=12, sub=0, running=0, wanted=0, **p)
                 q.gui(200)  # nothing changes afterwards
                 check(q.ask(STATUS), **p)
                 assert q.fn("get_target", 0, chem, mode) == mv and q.fn("get_current", 0, mode) == ma
             for bad in (dict(mv=lo - 10), dict(mv=hi + 10), dict(mv=lo + 5), dict(ma=0), dict(ma=150),
-                        dict(ma=1100 if mode == 1 else 8100), dict(cells=0), dict(cells=7), dict(on=2)):
+                        dict(ma=1100 if mode == 1 else 8100), dict(cells=0), dict(cells=most + 1), dict(on=2)):
                 check(q.send(SET, **{**p, **bad}), result=INVALID, **p)
-    for bad in (dict(mode=0, chem=5), dict(mode=2, chem=4), dict(mode=2, chem=5), dict(mode=0, chem=6), dict(mode=4), dict(mode=255)):
+    for mv, cells in ((3, 1), (8, 6), (15, 16)):  # nickel charging ends by a voltage drop, not at a voltage
+        p = dict(mode=0, chem=5, cells=cells, mv=mv, ma=1000)
+        check(q.send(SET, **p), result=DONE, page=12, sub=0, running=0, wanted=0, **p)
+        assert q.fn("get_target", 0, 5, 0) == mv
+        for bad in (dict(mv=2), dict(mv=16), dict(mv=1200), dict(cells=17)):
+            check(q.send(SET, **{**p, **bad}), result=INVALID, **p)
+    for bad in (dict(mode=0, chem=5), dict(mode=2, chem=4), dict(mode=2, chem=5), dict(mode=0, chem=7), dict(mode=4), dict(mode=255)):
         check(q.send(SET, **{**LIPO4, "mv": 1200, **bad}), result=INVALID)
     assert not q.power
     # Bytes that the USB framing has to double
@@ -215,6 +223,16 @@ def battery_start(new):
     q.power.clear()
     # Lead-acid cannot be used with a balance lead: the charger picks LiPo
     check(q.send(SET, mode=0, chem=4, cells=3, mv=2300, ma=1000, on=1), result=CHANGED, chem=1)
+    # NiMH starts without the question about the balance lead, ULiHV is lithium and asks
+    q.cells = 0
+    q.gui(100)
+    check(q.send(SET, mode=0, chem=5, cells=6, mv=8, ma=1000, on=1), result=DONE, wanted=0, chem=5, mv=8)
+    assert q.power == [("on", 0, 8, 1000)] and q.state()
+    q.send(OFF)
+    q.power.clear()
+    check(q.send(SET, mode=0, chem=6, cells=2, mv=4450, ma=1000, on=1), result=DONE, page=17, sub=0, wanted=2)
+    q.send(OFF)
+    assert not q.power
     # A BattGo battery reports its own cells
     q.cells, q.smart = 0, 1
     q.gui(100)
@@ -226,6 +244,23 @@ def battery_start(new):
     check(q.dc(5000, 1000, 1), result=DONE, running=0)  # DC is refused with a balance lead
     check(q.ask(STATUS), page=18, sub=25, running=0)
     assert not [e for e in q.power if e[0] == "on"]
+
+
+def question_after_run(new):
+    """The home screen is a different one after a run. A reply must not end up in another question."""
+    for first in (dict(mode=0, chem=1, cells=3, mv=4200, ma=1000), dict(mode=0, chem=4, cells=6, mv=2300, ma=1000),
+                  dict(mode=1, chem=5, cells=6, mv=1000, ma=500), dict(mode=2, chem=6, cells=2, mv=3900, ma=1000)):
+        q = new()
+        if q.send(SET, **first, on=1)["wanted"]: q.send(CONFIRM, **first)
+        check(q.send(OFF), result=DONE, page=11, sub=2, running=0)
+        for reply in (OFF, CONFIRM, OFF):
+            check(q.send(SET, **LIPO4, on=1), result=DONE, page=17, sub=0, wanted=2)
+            before, saves, starts = q.r(q.SETTINGS, 96), q.saves, len(q.power)
+            check(q.send(reply, **(LIPO4 if reply == CONFIRM else {})), result=DONE, page=11, wanted=0, **LIPO4)
+            q.gui(300)
+            assert q.r(q.SETTINGS, 96) == before and q.saves == saves, "settings changed"
+            assert q.power[starts:] == ([("on", 0, 4200, 1500)] if reply == CONFIRM else [])
+            if reply == CONFIRM: check(q.send(OFF), result=DONE, page=11, running=0)
 
 
 def off_everywhere(new):
@@ -340,7 +375,7 @@ def keys_unchanged_4(new): keys_unchanged(new, (3,))
 
 
 TESTS = (keys_unchanged, keys_unchanged_2, keys_unchanged_3, keys_unchanged_4, dc_live, display_follows, battery_values, dc_values, dc_from_every_page, boot_and_messages, battery_start,
-         off_everywhere, order_and_timeouts, start_failure, stack_use)
+         question_after_run, off_everywhere, order_and_timeouts, start_failure, stack_use)
 
 
 class Maker:

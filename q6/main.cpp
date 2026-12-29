@@ -708,6 +708,16 @@ static void historyTest() {
     for (int c = 0; c < History::Channels; c++)
         h.show(c, true);
     h.grab();
+    int chosen = -1;
+    h.zoomed = [&](int i) { chosen = i; };
+    auto wheel = [&](int delta) {
+        QWheelEvent e({200, 200}, {200, 200}, {}, {0, delta}, Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(&h, &e);
+        return chosen;
+    };
+    const int last = int(std::size(History::spans)) - 1;
+    expect(wheel(120) == last - 1 && wheel(60) == last - 1 && wheel(60) == last - 2 && wheel(-120) == last - 1);
+    expect(wheel(120 * 50) == 0 && wheel(-120 * 50) == last);
 }
 // The order of the steps and the sums, with made-up readings of a battery that gives 1 A for exactly one hour
 static void batteryLogicTest() {
@@ -876,6 +886,11 @@ static void tests() {
     expect(!Status::parse(reply, Act::Set).error().isEmpty());
     expect(Plan{0, 1, 4, 4205, 1500}.rounded() == Plan{0, 1, 4, 4200, 1500} && Plan{0, 1, 4, 4200, 1500}.valid() &&
            !Plan{0, 1, 4, 4210, 1500}.valid() && !Plan{3, 0, 0, 9050, 1500}.valid() && !Plan{3, 0, 0, 9000, 5100}.valid());
+    const Plan nickel{0, 5, 8, 8, 1000}, high{0, 2, 1, 4200, 1000};
+    expect(nickel.valid() && nickel.rounded() == nickel && nickel.goal() == "−Δ 8 mV" && !nickel.lithium() && nickel.recent());
+    expect(!Plan{0, 5, 8, 16, 1000}.valid() && Plan{1, 5, 16, 900, 500}.valid() && !Plan{1, 5, 17, 900, 500}.valid());
+    expect(high.valid() && high.recent() && !Plan{0, 2, 1, 4210, 1000}.valid() && !Plan{0, 2, 1, 4100, 1000}.recent());
+    expect(Plan{0, 6, 2, 4450, 1000}.valid() && Plan{0, 6, 2, 4450, 1000}.lithium() && !Plan{0, 6, 7, 4450, 1000}.valid());
 }
 #ifdef _WIN32
 // The program is built without a console. Borrow the one it was started from, unless output is redirected.
@@ -914,7 +929,7 @@ int main(int argc, char **argv) {
             << "Q6-Control [--lab | --lab-battery | --program | --demo | --check | --self-test | --preview]\n"
                "  No option    Open the USB dashboard for Q6nanoB 1.2.0.11 and Q6nano 1.1.0.12\n"
                "  --lab        Edit and test programs in the offline lab. Add Q6nano for that model\n"
-               "  --lab-battery  The lab for the Q6nano with a simulated battery, 60 times faster\n"
+               "  --lab-battery  The lab for the Q6nano with a simulated battery, much faster than real time\n"
                "  --program    Set values, start tasks and switch the output over USB\n"
                "  --demo       Use simulated data without USB\n"
                "  --check      Query the charger once without changing settings\n"
@@ -932,7 +947,7 @@ int main(int argc, char **argv) {
     app.setStyle("Fusion");
     app.setApplicationName("Q6 Control");
     if (lab || program) {
-        Program panel(lab, labTest, older || battery ? "Q6nano" : "Q6nanoB", batteryTest ? 200 : battery ? 60 : 0);
+        Program panel(lab, labTest, older || battery ? "Q6nano" : "Q6nanoB", batteryTest ? 10 : battery ? 3 : 0);
         panel.show();
         return app.exec();
     }

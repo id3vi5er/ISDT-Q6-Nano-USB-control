@@ -47,7 +47,7 @@ class Program : public QWidget {
     QTimer poll, timeout;
     const bool offline, testing;
     const QString model; // for the lab
-    const int speed;     // simulated battery: how many times faster its time runs, 0 without one
+    const int simulated; // with a simulated battery: seconds that pass with every round of readings
     bool busy = false, closed = true, confirming = false, loading = false;
     enum Stage { Link, Model, Catalog, State, Amps, Volts, Supply, Cells } stage = Link;
     Act asked = Act::Status;
@@ -65,7 +65,7 @@ class Program : public QWidget {
     int counted = -1; // its mode
     bool counting = false, seen = false; // seen: there were readings since connecting
     BatteryTest test;
-    qint64 cellsAt = 0, curveAt = 0;
+    qint64 cellsAt = 0, curveAt = 0, simulatedTime = 0;
     std::unique_ptr<QFile> curve;
     QWidget *editCard, *testCard;
     QLineEdit *testName;
@@ -84,9 +84,9 @@ class Program : public QWidget {
     QWidget *editor;
     std::unique_ptr<QSettings> settings;
     QTemporaryDir scratch;
-    qint64 now() const { return uptime.elapsed() * qMax(1, speed); }
-    qint64 gap() const { return 5000 * qMax(1, speed); }
-    bool measures() const { return !offline || speed; }
+    qint64 now() const { return simulated ? simulatedTime : uptime.elapsed(); }
+    qint64 gap() const { return qMax(5000, simulated * 2000); }
+    bool measures() const { return !offline || simulated; }
     bool linked() const { return !closed && view.has_value(); }
     bool free() const { return linked() && !loading && !confirming && !order && !queued; }
     bool canSet() const {
@@ -132,7 +132,7 @@ class Program : public QWidget {
             const auto &m = catalog[lastBattery.chemistry][i];
             modes[i]->setText(Plan::task(i) + "\n" +
                               (m.range().first == 0    ? "Unavailable"
-                               : m.target && m.current ? Plan::volts(m.target) + "    ·    " + Plan::amps(m.current)
+                               : m.target && m.current ? m.goal() + "    ·    " + Plan::amps(m.current)
                                                        : "No reading"));
         }
         modes[3]->setText("DC Power\n" + (savedDC.valid() ? Plan::volts(savedDC.target) + "    ·    " +
@@ -142,6 +142,10 @@ class Program : public QWidget {
             pack->setText(QString("%1 output   ·   %2 limit   ·   %3 W maximum")
                               .arg(Plan::volts(draft.target), Plan::amps(draft.current),
                                    QString::number(draft.target * draft.current / 1e6, 'f', 2)));
+        else if (draft.valid() && draft.peak())
+            pack->setText(QString("Ends when the voltage drops by %1 mV per cell   ·   %2")
+                              .arg(draft.target)
+                              .arg(Plan::amps(draft.current)));
         else if (draft.valid())
             pack->setText(QString("%1S pack   ·   %2 target   ·   %3")
                               .arg(draft.cells)
@@ -169,13 +173,19 @@ class Program : public QWidget {
         }
         const QSignalBlocker b1(battery), b2(cells), b3(target), b4(current);
         battery->setCurrentIndex(p.chemistry);
-        cells->setCurrentIndex(p.cells >= 1 && p.cells <= 6 ? p.cells - 1 : -1);
+        cells->clear();
+        if (p.peak())
+            cells->addItem("Auto", qBound(1, p.cells, p.maxCells()));
+        else
+            for (int i = 1; i <= p.maxCells(); i++)
+                cells->addItem(QString::number(i) + "S", i);
+        cells->setCurrentIndex(p.peak() ? 0 : cells->findData(p.cells));
         auto [lo, hi] = p.range();
         target->clear();
         current->clear();
         if (lo)
-            for (int mv = lo; mv <= hi; mv += 10)
-                target->addItem(Plan::volts(mv), mv);
+            for (int mv = lo; mv <= hi; mv += p.step())
+                target->addItem(p.goal(mv), mv);
         for (int ma = 100; ma <= (p.mode == 1 ? 1000 : 8000); ma += 100)
             current->addItem(Plan::amps(ma), ma);
         target->setCurrentIndex(target->findData(p.target));
@@ -209,10 +219,17 @@ class Program : public QWidget {
         const Plan charge{0, chem}, discharge{1, chem}, storage{2, chem};
         for (auto [box, plan] : {std::pair{testFull, charge}, {testEmpty, discharge}}) {
             box->clear();
-            for (int mv = plan.range().first; mv <= plan.range().second; mv += 10)
-                box->addItem(Plan::volts(mv), mv);
+            for (int mv = plan.range().first; mv <= plan.range().second; mv += plan.step())
+                box->addItem(plan.goal(mv), mv);
         }
-        testFull->setCurrentIndex(testFull->count() - 1);
+        // Full is what the charger has saved for this type
+        const int saved = testFull->findData(catalog[chem][0].target);
+        testFull->setCurrentIndex(saved >= 0 ? saved : charge.peak() ? testFull->findData(8) : testFull->count() - 1);
+        const int had = testCells->currentIndex();
+        testCells->clear();
+        for (int i = 1; i <= charge.maxCells(); i++)
+            testCells->addItem(QString::number(i) + "S", i);
+        testCells->setCurrentIndex(qBound(0, had, testCells->count() - 1));
         testEmpty->setCurrentIndex(0);
         testAfter->clear();
         if (storage.range().first)
@@ -244,8 +261,7 @@ class Program : public QWidget {
         testStart->setEnabled(!on && canStart(true));
         if (test.step() == BatteryTest::Idle) {
             testSteps->setText("Charges the battery, discharges it and charges it again. The discharge from full to empty "
-                               "is the capacity. This takes hours. Stay with the battery.\n\n"
-                               "The charger's Li-ion type ends at 4.10 V. For common 4.20 V cells such as 18650 choose LiPo.");
+                               "is the capacity. This takes hours. Stay with the battery.");
             testSteps->setMinimumHeight(qMax(0, testSteps->heightForWidth(520)));
             testVerdict->clear();
             testResult->clear();
@@ -288,7 +304,7 @@ class Program : public QWidget {
             facts << QString("Lowest cell at the end: %1, %2 mV below the highest").arg(w->first + 1).arg(w->second);
         if (auto e = test.efficiency())
             facts << QString("%1 % of the recharged mAh came out").arg(*e, 0, 'f', 0);
-        testResult->setText(facts.join('\n'));
+        testResult->setText(facts.join('\n') + '\n');
         for (auto l : {testSteps, testResult}) // wrapped labels do not ask for enough height by themselves
             l->setMinimumHeight(qMax(0, l->heightForWidth(520)));
     }
@@ -305,7 +321,7 @@ class Program : public QWidget {
     void beginTest() {
         const auto s = testSetup();
         const int cells = s.charge.cells;
-        const bool lithium = s.charge.chemistry < 4;
+        const bool lithium = s.charge.lithium();
         if (!canStart(true))
             return;
         if (!s.charge.valid() || !s.discharge.valid() || (s.refill.mode >= 0 && !s.refill.valid())) {
@@ -364,7 +380,7 @@ class Program : public QWidget {
             return;
         switch (test.tick(now(), *view, reading, !order && !queued, gap())) {
         case BatteryTest::Start:
-            queued = Order{Act::Set, test.plan(), true, view->noLead && test.plan().chemistry < 4};
+            queued = Order{Act::Set, test.plan(), true, view->noLead && test.plan().lithium()};
             message("Battery test: " + Plan::task(test.plan().mode) + "…");
             break;
         case BatteryTest::TurnOff:
@@ -446,8 +462,8 @@ class Program : public QWidget {
         auto p = catalog[chem][mode];
         if (p.mode < 0)
             p = Plan{mode, chem, 0, 0, 0};
-        if (lastBattery.cells > 0 && lastBattery.cells <= 6)
-            p.cells = lastBattery.cells;
+        if (lastBattery.cells > 0)
+            p.cells = qMin(lastBattery.cells, p.maxCells());
         profiles->setCurrentIndex(0);
         message(closed ? "Offline. You can edit and save a PC preset."
                        : "These are the charger’s saved values. Set stores your changes. Start also begins the task.");
@@ -627,8 +643,6 @@ class Program : public QWidget {
         current = field("CURRENT", 2, 1);
         for (int i = 0; i < 7; i++)
             battery->addItem(Plan::battery(i));
-        for (int i = 1; i <= 6; i++)
-            cells->addItem(QString::number(i) + "S", i);
         grid->setColumnStretch(0, 1);
         grid->setColumnStretch(1, 1);
         dcPanel = new QWidget;
@@ -735,10 +749,8 @@ class Program : public QWidget {
         const char *labels[] = {"BATTERY TYPE", "CELL COUNT", "FULL AT, PER CELL", "EMPTY AT, PER CELL", "CHARGE WITH", "DISCHARGE WITH", "AFTERWARDS"};
         for (int i = 0; i < 7; i++)
             place(labels[i], boxes[i], i + 2);
-        for (int i = 0; i < 5; i++)
+        for (int i = 0; i < 7; i++)
             testType->addItem(Plan::battery(i), i);
-        for (int i = 1; i <= 6; i++)
-            testCells->addItem(QString::number(i) + "S", i);
         for (int ma = 100; ma <= 8000; ma += 100)
             testCharge->addItem(Plan::amps(ma), ma);
         for (int ma = 100; ma <= 1000; ma += 100)
@@ -749,15 +761,14 @@ class Program : public QWidget {
             testDischarge->setCurrentIndex(testDischarge->findData(qBound(1, mah / 200, 10) * 100));
         });
         settings->beginGroup("test");
-        testType->setCurrentIndex(qBound(0, settings->value("type", 1).toInt(), 4));
-        testCells->setCurrentIndex(qBound(0, settings->value("cells", 2).toInt(), 5));
+        testType->setCurrentIndex(qBound(0, settings->value("type", 1).toInt(), 6));
+        testChoices();
+        testCells->setCurrentIndex(qBound(0, settings->value("cells", 2).toInt(), testCells->count() - 1));
         testNominal->setValue(settings->value("nominal", 2200).toInt());
         testCharge->setCurrentIndex(qBound(0, settings->value("charge", testCharge->currentIndex()).toInt(), 79));
         testDischarge->setCurrentIndex(qBound(0, settings->value("discharge", testDischarge->currentIndex()).toInt(), 9));
         testName->setText(settings->value("name").toString());
         settings->endGroup();
-        if (!testFull->count())
-            testChoices();
         tests->addWidget(testSteps = text(""));
         testSteps->setWordWrap(true);
         tests->addWidget(testVerdict = text("", "section"));
@@ -804,7 +815,7 @@ class Program : public QWidget {
         history->gap = int(gap());
         auto which = new QHBoxLayout;
         which->setSpacing(7);
-        const int visible = settings->value("history/shown", 0b1011).toInt();
+        const int visible = settings->value("history/shown", 0b1111).toInt();
         for (int c = 0; c < History::Channels; c++) {
             auto b = btn(History::name(c), "channel");
             b->setCheckable(true);
@@ -824,6 +835,7 @@ class Program : public QWidget {
         side->addWidget(history, 1);
         if (!measures())
             history->empty = "No measurements in the lab";
+        history->zoomed = [span](int i) { span->setCurrentIndex(i); };
         connect(span, &QComboBox::currentIndexChanged, this, [this](int i) {
             history->setSpan(i);
             settings->setValue("history/span", i); // in a group of its own, away from the presets
@@ -936,8 +948,8 @@ class Program : public QWidget {
                     python = QFileInfo::exists(local) ? local : common;
                 lab.setProcessChannelMode(QProcess::ForwardedErrorChannel);
                 QStringList options{"-B", sourceDir() + "/q6/extension/emulate.py", model, "--stdio"};
-                if (speed)
-                    options << "--battery" << QString::number(speed);
+                if (simulated)
+                    options << "--battery" << QString::number(simulated);
                 lab.start(python, options);
             } else
                 usb.open();
@@ -1025,7 +1037,7 @@ class Program : public QWidget {
         if (!canStart())
             return;
         const Plan p = draft;
-        const bool noLead = view->noLead && p.chemistry < 4;
+        const bool noLead = view->noLead && p.lithium();
         if (p.dc()) {
             if (reading.pack >= 1000 &&
                 !agree("Voltage at the output",
@@ -1080,7 +1092,10 @@ class Program : public QWidget {
         case Status::Done:
             break;
         case Status::Invalid:
-            finish("The charger refused these values.", true);
+            finish(o.plan.recent() ? "The charger refused these values. Its firmware package is older than this app. Li-ion above "
+                                     "4.10 V, NiMH/Cd and ULiHV need the current one."
+                                   : "The charger refused these values.",
+                   true);
             return;
         case Status::Busy:
             finish("The charger is busy. Turn it off first.", true);
@@ -1212,6 +1227,7 @@ class Program : public QWidget {
                     parseMeter(p, reading);
                 else
                     parse(Op::Input, p, reading);
+                simulatedTime += simulated * 1000;
                 if (measures())
                     record();
                 // The cells tell which one is empty first. On the Q6nano this query cuts off a playing tone.
@@ -1255,9 +1271,9 @@ class Program : public QWidget {
         if (queued)
             next();
         else if (testing)
-            speed ? batteryLabTest() : labTest();
+            simulated ? batteryLabTest() : labTest();
         else
-            poll.start(speed ? 20 : view->moving ? 150 : 400);
+            poll.start(simulated ? 20 : view->moving ? 150 : 400);
     }
     void table(const Bytes &p) {
         require(p.size() == 23 && p.startsWith(hex("b7513602")) && byte(p, 4) == 0x40 + catalogIndex,
@@ -1276,6 +1292,8 @@ class Program : public QWidget {
         message(offline ? "This lab runs the real charger software without a charger. PC presets are separate."
                         : "Connected. You do not need to press anything on the charger.");
         profiles->setCurrentIndex(0);
+        if (!test.running())
+            testChoices();
         populate(!first && draft.dc() ? savedDC : lastBattery);
         next();
     }
@@ -1455,8 +1473,8 @@ class Program : public QWidget {
     }
 
   public:
-    Program(bool simulated, bool automatic, QString model = "Q6nanoB", int speed = 0)
-        : offline(simulated), testing(automatic), model(model), speed(speed) {
+    Program(bool inLab, bool automatic, QString model = "Q6nanoB", int simulated = 0)
+        : offline(inLab), testing(automatic), model(model), simulated(simulated) {
         if (testing && (!offline || !scratch.isValid()))
             qFatal("Lab tests require isolated offline settings");
         if (testing)
@@ -1492,7 +1510,7 @@ class Program : public QWidget {
                 [this] { fail("Emulator stopped. Check Python and Unicorn 2.1.2."); });
         QTimer::singleShot(0, this, [this] { open(); });
         if (testing)
-            QTimer::singleShot(speed ? 100000 : 20000, this, [this] { fail(QString("Lab test timed out at step %1.").arg(step)); });
+            QTimer::singleShot(simulated ? 100000 : 20000, this, [this] { fail(QString("Lab test timed out at step %1.").arg(step)); });
     }
     ~Program() override {
         keepAwake(false);

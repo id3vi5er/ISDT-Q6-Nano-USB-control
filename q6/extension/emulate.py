@@ -6,8 +6,8 @@ the display bus and the settings chip are simulated.
 
   emulate.py                  run all tests
   emulate.py --stdio          serve USB reports to the PC app's offline lab
-  emulate.py Q6nano --stdio --battery SPEED
-                              the same with a simulated battery, whose time runs SPEED times faster
+  emulate.py Q6nano --stdio --battery SECONDS
+                              the same with a simulated battery. SECONDS pass with every query of the readings
   emulate.py --screens DIR    save pictures of the emulated display
 
 Put Q6nano first to use that model's image instead of the Q6nanoB's.
@@ -294,20 +294,16 @@ if __name__ == "__main__":
     target = TARGETS[sys.argv.pop(1)] if sys.argv[1:2] and sys.argv[1] in TARGETS else Q6NANOB
     image = patched(target)
     if sys.argv[1:2] == ["--stdio"]:
-        q, last, battery, speed = Charger(image, target=target), time.monotonic(), None, 0
+        q, last, battery = Charger(image, target=target), time.monotonic(), None
         if sys.argv[2:3] == ["--battery"]:
             from battery import Battery
             if "meter" not in target.data: raise SystemExit("The simulated battery needs Q6nano")
-            battery, speed = Battery(), float(sys.argv[3])
+            battery, seconds = Battery(), float(sys.argv[3])
             q.cells = len(battery.charge)
             q.gui(200)
-            passed = time.monotonic()
         while raw := sys.stdin.buffer.read(64):
             if len(raw) != 64: raise ValueError("short HID report")
-            if battery:
-                now = time.monotonic()
-                battery.step(q, (now - passed) * speed)
-                passed = now
+            if battery and b"\xb6Q6\x02\x04" in raw: battery.step(q, seconds)
             reply = q.report(raw)
             if reply is None: raise ValueError("no response")
             sys.stdout.buffer.write(reply)

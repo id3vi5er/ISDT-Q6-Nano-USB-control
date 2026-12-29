@@ -37,7 +37,7 @@ Run `./Q6-Control` and choose **Control**, or run `./Q6-Control --program`. **Pr
 - **Turn off** / **Stop** works at any time, also for tasks started on the charger. The charger's own keys keep working.
 - The bottom panel shows measured output voltage and current and the input voltage, about twice a second. On a Q6nano it also shows the temperature inside the charger.
 - Below that it counts charge (mAh), energy (Wh) and time of the running or last task. The charger does not send these over USB, so the app adds up its readings. It says so if readings are missing.
-- **History** on the right plots voltage, current, power and temperature above each other, over the last minute up to the last 24 hours. The buttons show or hide each one. The temperature line changes its colour from cool (20 °C) to hot (60 °C). Shaded areas mark a running task. Point at the plots to read all values at that time. The readings are kept only while the window is open.
+- **History** on the right plots voltage, current and power in one diagram and the temperature in a second one below, over the last minute up to the last 24 hours. Every line has its own scale in its own colour. The buttons show or hide each one, the mouse wheel over the diagram changes the time span. The temperature line changes its colour from cool (20 °C) to hot (60 °C). Shaded areas mark a running task. Point at the plots to read all values at that time. The readings are kept only while the window is open.
 - Closing the window while the output is on asks whether to turn it off. If USB is unplugged or the app crashes, the output **stays on**. The firmware has no USB watchdog.
 
 DC Power needs the balance lead unplugged. The app warns if it already measures 1 V or more at the output.
@@ -53,7 +53,7 @@ The app covers up to six cells and a subset of the menu, based on [ISDT's batter
 - The result compares the discharged mAh with the capacity on the label: 80 % or more is **Good**, 60 % or more **Worn**, below that **Weak**. These limits are a common rule of thumb. Manufacturers often discharge to a lower voltage than this charger allows, so a new battery may read a little under 100 %.
 - The internal resistance comes from the voltage drop 10 seconds after the discharge starts. It includes cables and plugs, so use it to compare tests of the same battery with the same cables.
 - With a balance lead it also names the cell with the lowest voltage at the end. Lithium packs with two or more cells need the balance lead for this test.
-- The charger's Li-ion type ends at 4.10 V per cell. For common 4.20 V cells such as 18650 choose LiPo.
+- The full voltage starts at the one the charger has saved for this battery type. Li-ion goes up to 4.20 V. NiMH/Cd has no full voltage: charging ends when the voltage drops by the chosen −Δ mV per cell.
 - Discharging uses at most 1 A, so a 5000 mAh pack takes 5 hours or more for this step alone.
 - Keep the window open and stay with the charger. **Stop test** ends it at any time. If the app or USB fails, the charger finishes its current step on its own, and the test does not go on.
 - Results are added to `Documents/Q6 Control/battery-tests.csv`, with one more file of readings per test.
@@ -134,6 +134,20 @@ Addresses in this section are those of the Q6nanoB.
 | `0x1A094` | Create the display task | Clears a 64-byte mailbox at `0x1FFFF000`, in SRAM the stock image never uses |
 | `0x1DA7A` | Unknown USB command | Answers the messages below, files a request in the mailbox |
 | `0x267B2` | Read a key | Carries out the request in the display task |
+
+Target values for each battery type, in V per cell. All of them are values the charger's own menu offers:
+
+| | Charge | Discharge | Storage | Cells |
+|---|---|---|---|---|
+| LiHV | 4.25–4.35 | 3.40–3.60 | 3.65–4.05 | 1–6 |
+| LiPo | 4.10–4.20 | 3.30–3.50 | 3.60–4.00 | 1–6 |
+| Li-ion | 4.00–4.20 | 3.20–3.40 | 3.50–3.90 | 1–6 |
+| LiFe | 3.55–3.65 | 2.90–3.10 | 3.10–3.50 | 1–6 |
+| Pb | 2.00–2.40 | 1.90 | – | 1–6 |
+| NiMH/Cd | −Δ 3–15 mV | 0.90–1.20 | – | 1–16, charging: counted by the charger |
+| ULiHV | 4.35–4.45 | 3.40–3.60 | 3.70–4.10 | 1–6 |
+
+Firmware packages built before this table refuse Li-ion above 4.10 V, NiMH/Cd charging and ULiHV. They also have a fault: after an earlier run, replying to the balance lead question from the PC could also trigger the charger's "Restore Settings?" question. A confirmation then reset the saved settings.
 
 Everything goes through the stock routines that the menus use, so the charger's own checks, limits, error pages and saved settings stay in force. The firmware checks all values itself. It does not act during start-up, self-test, calibration, factory pages or a lasting fault. Turning off works on every page. A request not carried out within 2 seconds expires, except Off.
 

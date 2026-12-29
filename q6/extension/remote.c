@@ -46,22 +46,26 @@ static void lock(void) { CALL(FN_lock)(); }
 static void unlock(void) { CALL(FN_unlock)(); }
 
 // Per-cell limits in 10 mV: charge, discharge, storage for each chemistry.
-// These repeat the PC app's table, so a faulty app cannot exceed them.
-static const uint16_t limits[3][6][2] = {
-    {{425, 435}, {410, 420}, {400, 410}, {355, 365}, {200, 240}, {0, 0}},
-    {{340, 360}, {330, 350}, {320, 340}, {290, 310}, {190, 190}, {110, 120}},
-    {{365, 405}, {360, 400}, {350, 390}, {310, 350}, {0, 0}, {0, 0}},
+// These repeat the PC app's table, so a faulty app cannot exceed them. All lie within the charger's own menu.
+static const uint16_t limits[3][7][2] = {
+    {{425, 435}, {410, 420}, {400, 420}, {355, 365}, {200, 240}, {0, 0}, {435, 445}},
+    {{340, 360}, {330, 350}, {320, 340}, {290, 310}, {190, 190}, {90, 120}, {340, 360}},
+    {{365, 405}, {360, 400}, {350, 390}, {310, 350}, {0, 0}, {0, 0}, {370, 410}},
 };
+enum { NICKEL = 5 };
 static int valid(const Plan *p) {
     unsigned mv = p->target, ma = p->current;
     if (ma % 100 || p->on > 1)
         return 0;
     if (p->mode == 3)
         return !p->chemistry && !p->cells && mv % 100 == 0 && mv >= 2000 && mv <= 30000 && ma >= 200 && ma <= 5000;
-    if (p->mode > 2 || p->chemistry > 5 || !p->cells || p->cells > 6 || mv % 10)
+    if (p->mode > 2 || p->chemistry > 6 || !p->cells || p->cells > (p->chemistry == NICKEL ? 16 : 6) || ma < 100 ||
+        ma > (p->mode == 1 ? 1000 : 8000))
         return 0;
+    if (p->chemistry == NICKEL && !p->mode) // charging ends when the voltage drops by this many mV
+        return mv >= 3 && mv <= 15;
     const uint16_t *r = limits[p->mode][p->chemistry];
-    return r[0] && mv / 10 >= r[0] && mv / 10 <= r[1] && ma >= 100 && ma <= (p->mode == 1 ? 1000 : 8000);
+    return r[0] && mv % 10 == 0 && mv / 10 >= r[0] && mv / 10 <= r[1];
 }
 
 // True when this menu page is finished and on the display.
@@ -171,11 +175,19 @@ static unsigned set_battery(const Plan *p, int opening) {
     return WAITING;
 }
 
+// Reply to the start question the way its own buttons do: first the answer, then close it. The charger would close
+// it later as well, but only after it has gone back to the home screen. While closing, a question looks at the
+// current page to see which question it is, and home 11/2 then passes for 17/2, "Restore Settings?".
+static void reply(unsigned value) {
+    answer = value;
+    CALL(FN_close_windows)();
+}
+
 static unsigned perform(unsigned action, const Plan *p, int opening) {
     if (action == OFF) {
         box.moving = 0;
         if (wanted == 2) { // Only a start question is open, nothing runs yet
-            answer = 1;
+            reply(1);
             return DONE;
         }
         if (dc_open()) {
@@ -193,7 +205,7 @@ static unsigned perform(unsigned action, const Plan *p, int opening) {
             return SCREEN;
         if (!same(p))
             return CHANGED;
-        answer = 2;
+        reply(2);
         return DONE;
     }
     if (wanted)
