@@ -81,7 +81,7 @@ If you need SWD on a Q6nano, the signals are on these pins of the processor: SWD
 
 ![Processor of the Q6nano with the SWD pins. The five holes and the two pads marked with a question mark are guesses](board/q6nano-swd-pins.jpg)
 
-More photos of the board: [processor side](board/q6nano-front.jpg), [processor without the sticker](board/q6nano-processor.jpg), [heat sink side](board/q6nano-back.jpg), [the holes from that side](board/q6nano-back-holes.jpg).
+More photos of the board: [processor side](board/q6nano-front.jpg), [processor without the sticker](board/q6nano-processor.jpg), [the holes from the heat sink side](board/q6nano-back-holes.jpg).
 
 Whether the chip is read-protected is unknown. Check that first and save the whole flash if it can be read. **Do not remove a read protection: that erases the chip.** ISDT's `.fwd` holds only the application. The bootloader at `0x08000000`-`0x08003FFF` and the data from `0x0803E800` on are not in it, so it cannot restore an erased chip on its own.
 
