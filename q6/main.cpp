@@ -1,4 +1,4 @@
-#include "usb.h"
+#include "link.h"
 #include <QtWidgets>
 #include "program.h"
 #include <cmath>
@@ -161,7 +161,7 @@ void testTransport();
 }
 class Panel : public QWidget {
     friend void q6::testTransport();
-    Usb usb;
+    Link usb;
     QTimer poll;
     bool demo = false, cli = false, linked = false, ready = false, busy = false, paused = false,
          confirming = false;
@@ -240,7 +240,7 @@ class Panel : public QWidget {
         auto title = new QVBoxLayout;
         title->setSpacing(1);
         title->addWidget(label("Q6 Control", "title"));
-        title->addWidget(port = label("ISDT Q6 Nano B    /    USB HID", "subtitle"));
+        title->addWidget(port = label("", "subtitle"));
         h->addLayout(title);
         h->addStretch();
         h->addWidget(status = label("", "tag"));
@@ -254,7 +254,7 @@ class Panel : public QWidget {
                 return;
             if (!controls) { // Only one window at a time can use the USB link
                 if (linked)
-                    stop("Monitoring is off while the control window uses USB. Close it, then select Connect.");
+                    stop("Monitoring is off while the control window uses the charger. Close it, then select Connect.");
                 controls = new Program(false, false);
                 controls->setAttribute(Qt::WA_DeleteOnClose);
             }
@@ -273,6 +273,24 @@ class Panel : public QWidget {
             programLab->showNormal();
             programLab->raise();
             programLab->activateWindow();
+        });
+        auto where = button("Connection…");
+        where->setToolTip("USB cable or Wi-Fi bridge");
+        where->setEnabled(!demo);
+        h->addWidget(where);
+        connect(where, &QPushButton::clicked, this, [this] {
+            if (controls) {
+                note->setText("Close the control window first.");
+                return;
+            }
+            if (busy && (mode == Mode::Rename || mode == Mode::Restart))
+                return;
+            if (!Link::choose(this))
+                return;
+            if (linked)
+                stop({});
+            updateUi();
+            note->setText("Now set to " + Link::name() + ". Select Connect.");
         });
         h->addWidget(link = button("Connect", "connect"));
         root->addWidget(head);
@@ -353,7 +371,7 @@ class Panel : public QWidget {
         note->setMinimumHeight(32);
         connect(link, &QPushButton::clicked, this, [this] {
             if (linked)
-                stop("USB disconnected. Charging tasks remain under front-panel control.");
+                stop("Disconnected. Charging tasks remain under front-panel control.");
             else if (plot->samples.empty() ||
                      QMessageBox::question(
                          this, "Start new session",
@@ -386,7 +404,7 @@ class Panel : public QWidget {
                                                                        : paused ? "Paused"
                                                                                 : "●   Connected"));
         port->setText(QString("ISDT Q6 Nano%1    /    ").arg(ready && reading.older ? "" : " B") +
-                      (ready ? QString("v%1    /    ").arg(reading.version()) + dev : "USB HID"));
+                      (ready ? QString("v%1    /    ").arg(reading.version()) + dev : demo ? "Simulated USB" : Link::name()));
         pause->setText(paused ? "Resume" : "Pause");
         pause->setEnabled(can);
         snapshot->setEnabled(can);
@@ -793,6 +811,66 @@ static void batteryLogicTest() {
         expect(!t.measured(), __LINE__);
     }
 }
+// The Wi-Fi link against a small server that plays the bridge
+static void linkTest() {
+    auto expect = [](bool ok, const char *why) { require(ok, why); };
+    for (auto h : {"q6-bridge.local", "192.168.1.5", "bridge:4000", ""})
+        expect(Link::validHost(h), "Bridge address refused");
+    for (auto h : {"http://bridge", "a b", "-x", "bridge:", "bridge/"})
+        expect(!Link::validHost(h), "Bad bridge address accepted");
+    QTcpServer server;
+    expect(server.listen(QHostAddress::LocalHost), "No test server");
+    Link::useOnce("127.0.0.1:" + QString::number(server.serverPort()));
+    auto notice = [](const char *t) { return (Bytes(1, 0) + "Q6BRIDGE1 " + t).leftJustified(64, 0); };
+    auto wait = [](auto done) {
+        QElapsedTimer t;
+        t.start();
+        while (!done() && t.elapsed() < 3000)
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        return done();
+    };
+    const Bytes question = frame(request(Op::Link)), answer = frame(hex("0190ee01"), true);
+    struct Case {
+        Bytes hello, after; // after: sent once the question has arrived
+        bool hangup;
+        const char *reason; // empty: works
+    };
+    const Case cases[] = {{notice("OK"), answer, false, ""},
+                          {notice("OK"), notice("LOST"), true, "lost the charger"},
+                          {notice("OK"), {}, true, "closed the connection"},
+                          {notice("NOCHARGER"), {}, true, "no charger"},
+                          {notice("FULL"), {}, true, "Too many"},
+                          {Bytes("HTTP/1.1 400").leftJustified(64, ' '), {}, false, "not a Q6 bridge"}};
+    for (const auto &c : cases) {
+        Link link;
+        QString why;
+        Bytes got;
+        int failures = 0;
+        link.fail = [&](QString s) { why = s, ++failures; };
+        link.reply = [&](Bytes p) { got = p; };
+        link.open();
+        link.send(question); // at once, as the windows do
+        expect(wait([&] { return server.hasPendingConnections(); }), "Bridge link did not connect");
+        std::unique_ptr<QTcpSocket> peer(server.nextPendingConnection());
+        peer->write(c.hello.left(10)); // in pieces
+        peer->flush();
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        peer->write(c.hello.mid(10));
+        if (c.hello == notice("OK")) {
+            Bytes seen;
+            expect(wait([&] { return (seen += peer->readAll()).size() >= 64; }) && seen == question, "Question not sent");
+            peer->write(c.after);
+        }
+        if (c.hangup)
+            peer->disconnectFromHost();
+        expect(wait([&] { return !got.isEmpty() || failures; }), "Bridge link hangs");
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+        if (*c.reason)
+            expect(failures == 1 && got.isEmpty() && why.contains(c.reason), "Wrong message from the bridge link");
+        else
+            expect(!failures && got == answer, "Bridge link failed");
+    }
+}
 static void tests() {
     auto expect = [](bool ok) { require(ok, "Self-test failed"); };
     auto rejects = [&](auto fn) {
@@ -915,6 +993,16 @@ int main(int argc, char **argv) {
     QStringList args;
     for (int i = 1; i < argc; i++)
         args << argv[i];
+    QString bridge;
+    if (int i = args.indexOf("--bridge"); i >= 0 && i + 1 < args.size()) {
+        bridge = args.takeAt(i + 1);
+        args.removeAt(i);
+        if (bridge.isEmpty() || !Link::validHost(bridge)) {
+            std::cerr << "The address of the bridge is not valid.\n";
+            return 2;
+        }
+        Link::useOnce(bridge);
+    }
     bool self = args.contains("--self-test"), check = args.contains("--check"),
          preview = args.contains("--preview");
     bool lab = args.contains("--lab") || args.contains("--lab-test"), program = args.contains("--program"),
@@ -926,7 +1014,7 @@ int main(int argc, char **argv) {
     if (args.size() > 1 ||
         (!args.empty() && !lab && !program && !check && !self && !preview && !args.contains("--demo"))) {
         (help ? std::cout : std::cerr)
-            << "Q6-Control [--lab | --lab-battery | --program | --demo | --check | --self-test | --preview]\n"
+            << "Q6-Control [--lab | --lab-battery | --program | --demo | --check | --self-test | --preview] [--bridge HOST]\n"
                "  No option    Open the USB dashboard for Q6nanoB 1.2.0.11 and Q6nano 1.1.0.12\n"
                "  --lab        Edit and test programs in the offline lab. Add Q6nano for that model\n"
                "  --lab-battery  The lab for the Q6nano with a simulated battery, much faster than real time\n"
@@ -934,7 +1022,8 @@ int main(int argc, char **argv) {
                "  --demo       Use simulated data without USB\n"
                "  --check      Query the charger once without changing settings\n"
                "  --self-test  Run offline tests\n"
-               "  --preview    Save a simulated dashboard to q6-preview.png\n";
+               "  --preview    Save a simulated dashboard to q6-preview.png\n"
+               "  --bridge HOST  Use this Wi-Fi bridge now, whatever is set under Connection\n";
         return help ? 0 : 2;
     }
     if (check || self || preview || labTest)
@@ -953,10 +1042,12 @@ int main(int argc, char **argv) {
     }
     if (self)
         try {
+            Link::useOnce(""); // whatever this user has set
             tests();
             historyTest();
             batteryLogicTest();
             q6::testTransport();
+            linkTest();
         } catch (const std::exception &e) {
             qCritical() << e.what();
             return 1;

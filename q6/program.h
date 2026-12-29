@@ -1,5 +1,5 @@
 #pragma once
-#include "usb.h"
+#include "link.h"
 #include "plans.h"
 #include "battery_test.h"
 #include "history.h"
@@ -42,7 +42,7 @@ struct Order {
 };
 
 class Program : public QWidget {
-    Usb usb;
+    q6::Link usb;
     QProcess lab;
     QTimer poll, timeout;
     const bool offline, testing;
@@ -71,7 +71,7 @@ class Program : public QWidget {
     QLineEdit *testName;
     QSpinBox *testNominal;
     QComboBox *testType, *testCells, *testFull, *testEmpty, *testCharge, *testDischarge, *testAfter;
-    QLabel *testSteps, *testVerdict, *testResult, *countText;
+    QLabel *testSteps, *testVerdict, *testResult, *countText, *route;
     QPushButton *testMode, *testStart, *testFolder;
     QWidget *testFields;
     std::array<std::array<Plan, 3>, 7> catalog{};
@@ -80,7 +80,7 @@ class Program : public QWidget {
     QDoubleSpinBox *dcVoltage, *dcCurrent;
     QLabel *state, *note, *live, *title, *pack, *connection, *measured;
     QComboBox *battery, *cells, *target, *current, *profiles;
-    QPushButton *modes[4], *reset, *apply, *start, *off, *reload, *save, *remove;
+    QPushButton *modes[4], *where = nullptr, *reset, *apply, *start, *off, *reload, *save, *remove;
     QWidget *editor;
     std::unique_ptr<QSettings> settings;
     QTemporaryDir scratch;
@@ -104,6 +104,9 @@ class Program : public QWidget {
         remove->setEnabled(profiles->currentIndex() > 0);
         reload->setEnabled(free() && !test.running());
         reset->setEnabled(!confirming && !loading && !test.running());
+        if (where) // changing it would leave a running output behind
+            where->setEnabled(!confirming && !loading && !test.running() && !order && !(linked() && view->active()));
+        route->setText(offline ? "LAB   ·   USB OFF" : q6::Link::host().isEmpty() ? QString("USB CONTROL") : q6::Link::name());
         apply->setEnabled(canSet());
         start->setText(draft.dc() ? "Turn on" : "Start…");
         start->setEnabled(canStart());
@@ -113,7 +116,7 @@ class Program : public QWidget {
         off->setStyleSheet(hot ? "background:#b93a2b;color:white;border:1px solid #b93a2b;" : "");
         connection->setText(closed ? "Offline" : loading ? "Reading programs…" : order ? "Sending…" : "Connected");
         state->setText(offline ? "SIMULATED CHARGER" : "ON CHARGER");
-        live->setText(closed ? (offline ? "Lab disconnected" : "USB disconnected")
+        live->setText(closed ? (offline ? "Lab disconnected" : "Disconnected")
                       : view ? view->describe()
                              : "Connecting…");
         live->setStyleSheet(hot || (linked() && !view->error().isEmpty()) ? "color:#b93a2b;" : "");
@@ -541,7 +544,7 @@ class Program : public QWidget {
         QPushButton#mode {text-align:left;padding:16px;font-size:16px;min-width:172px;}
         QPushButton#mode:checked {background:#d9f5e9;border:2px solid #148776;color:#005947;padding:15px;}
         QPushButton#primary:enabled {background:#087667;color:white;}
-        QPushButton#reset {color:#b6eddd;background:#244347;border:1px solid #496566;padding:7px 12px;}
+        QPushButton#reset, QPushButton#where {color:#b6eddd;background:#244347;border:1px solid #496566;padding:7px 12px;}
         QPushButton:disabled,QComboBox:disabled {background:#e8eded;color:#829191;}
         QMessageBox,QInputDialog,QLineEdit {background:white;color:#193638;}
         QLineEdit#field,QSpinBox#field {border:1px solid #c8d8d5;border-radius:8px;padding:10px 12px;font-weight:500;background:white;}
@@ -579,8 +582,12 @@ class Program : public QWidget {
         bar->setContentsMargins(19, 15, 19, 15);
         bar->addWidget(text("Q6 Control   /   Programs", "logo"));
         bar->addStretch();
-        bar->addWidget(text(offline ? "LAB   ·   USB OFF" : "USB CONTROL", "tag"));
+        bar->addWidget(route = text("", "tag"));
         bar->addSpacing(12);
+        if (!offline) {
+            bar->addWidget(where = btn("Connection…", "where"));
+            where->setToolTip("USB cable or Wi-Fi bridge");
+        }
         bar->addWidget(reset = btn(offline ? "Reset lab" : "Reconnect", "reset"));
         root->addWidget(h);
         auto body = new QHBoxLayout;
@@ -879,6 +886,17 @@ class Program : public QWidget {
                 reread = true;
         });
         connect(reset, &QPushButton::clicked, this, [this] { open(); });
+        if (where)
+            connect(where, &QPushButton::clicked, this, [this] {
+                confirming = true; // sends nothing new while the question is open
+                refresh();
+                const bool changed = q6::Link::choose(this);
+                confirming = false;
+                if (changed)
+                    open();
+                else
+                    refresh();
+            });
         connect(apply, &QPushButton::clicked, this, [this] { set(); });
         connect(start, &QPushButton::clicked, this, [this] { turnOn(); });
         connect(off, &QPushButton::clicked, this, [this] {

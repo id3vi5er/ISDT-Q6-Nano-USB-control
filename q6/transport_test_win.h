@@ -36,20 +36,20 @@ void testTransport() {
     auto settle = [&](int before) {
         QElapsedTimer t;
         t.start();
-        while (panel.usb.handled == before && t.elapsed() < 2000)
+        while (panel.usb.usb.handled == before && t.elapsed() < 2000)
             QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents | QEventLoop::ExcludeUserInputEvents, 20);
-        require(panel.usb.handled == before + 1, "USB event did not arrive exactly once");
+        require(panel.usb.usb.handled == before + 1, "USB event did not arrive exactly once");
     };
     auto attach = [&] {
         pair = std::make_unique<Pair>();
-        panel.usb.attach(pair->app);
+        panel.usb.usb.attach(pair->app);
         panel.linked = panel.busy = true;
         panel.mode = Panel::Mode::Monitor;
         panel.send(Op::Link);
     };
     auto exchange = [&](Bytes expected, Bytes response) {
         require(pair->read() == expected.leftJustified(64, 0), "Unexpected outbound USB request");
-        int before = panel.usb.handled;
+        int before = panel.usb.usb.handled;
         require(response.size() == 64 && pair->write(response), "Simulated reply failed");
         settle(before);
     };
@@ -124,13 +124,13 @@ void testTransport() {
     unplug();
     // A report nobody asked for ends the session
     session();
-    int before = panel.usb.handled;
+    int before = panel.usb.usb.handled;
     require(pair->write(frame(demoReply(Op::Task, 0), true)), "Simulated report failed");
     settle(before);
     require(!panel.linked, "Unexpected report did not disconnect");
     unplug();
     attach();
-    before = panel.usb.handled;
+    before = panel.usb.usb.handled;
     unplug();
     settle(before);
     require(!panel.linked, "USB disconnect was not detected");

@@ -9,8 +9,8 @@ void testTransport() {
     int pair[2];
     auto attach = [&] {
         require(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK, 0, pair) == 0, "socketpair failed");
-        panel.usb.fd = pair[0];
-        panel.usb.watch();
+        panel.usb.usb.fd = pair[0];
+        panel.usb.usb.watch();
         panel.linked = panel.busy = true;
         panel.mode = Panel::Mode::Monitor;
         panel.send(Op::Link);
