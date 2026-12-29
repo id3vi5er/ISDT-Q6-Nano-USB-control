@@ -5,6 +5,11 @@ namespace q6 {
 struct Plan {
     int mode = -1, chemistry = -1, cells = 0, target = 0, current = 0;
     bool operator==(const Plan &) const = default;
+    QJsonArray save() const { return {mode, chemistry, cells, target, current}; }
+    static Plan load(const QJsonValue &v) {
+        const auto a = v.toArray();
+        return {a[0].toInt(-1), a[1].toInt(-1), a[2].toInt(), a[3].toInt(), a[4].toInt()};
+    }
     static QString task(int n) {
         return QStringList{"Charge", "Discharge", "Storage", "DC Power"}.value(n, "Other");
     }

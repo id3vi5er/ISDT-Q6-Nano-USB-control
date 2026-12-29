@@ -776,12 +776,17 @@ static void remainingTest() {
         Remaining r;
         r.begin({1, 1, c.cells, 3300, c.ma}, qRound(rested(c.start) * c.cells), c.label);
         std::vector<std::pair<qint64, std::optional<qint64>>> said;
+        bool stored = false;
         qint64 at = 0;
         double drawn = 0;
         for (;; at += 5000, drawn += c.ma * 5 / 3600.) {
             const double mv = rested(c.start - drawn / c.capacity) - c.ma * c.resistance / 1000;
             if (mv <= 3300)
                 break;
+            if (!stored && drawn > c.capacity / 2) { // through the file of the app
+                stored = true;
+                r = Remaining::load(QJsonDocument::fromJson(QJsonDocument(r.save()).toJson()).object());
+            }
             r.add(at, drawn, -c.ma, qRound(mv * c.cells));
             said.push_back({at, r.time(at)});
         }
@@ -856,6 +861,68 @@ static void batteryLogicTest() {
     s.running = 0;
     tick();
     expect(t.step() == BatteryTest::Failed && t.measured() && !t.efficiency(), __LINE__);
+    // Closed and opened again in every step. A discharge has a constant current, so a pause in it can be filled in.
+    const auto reopen = [&](int ms) {
+        t = BatteryTest::load(QJsonDocument::fromJson(QJsonDocument(t.save()).toJson()).object());
+        at += ms;
+        expect(t.running() && t.fits(s), __LINE__);
+        t.resume(at, s);
+    };
+    s = {}, r.cells = {};
+    t.begin(setup, at);
+    run(setup.charge, 60, 1000, 8000);
+    reopen(60000);
+    tick();
+    expect(t.charged.missed == 60500 && !t.charged.bridged && qAbs(t.charged.charge - 16.7) < .3, __LINE__);
+    complete();
+    reopen(120000);
+    r.pack = 8350;
+    expect(t.setup.refill == setup.refill && t.restLeft(at) == 180000, __LINE__);
+    while (t.restLeft(at) > 500)
+        expect(tick() == BatteryTest::Nothing, __LINE__);
+    r.cells = {4110, 4090};
+    run(setup.discharge, 1800, -1000, 8200);
+    reopen(1800000);
+    tick();
+    expect(!t.discharged.missed && t.discharged.bridged == 1800500 && qAbs(t.discharged.charge - 1000) < 1 && t.resistance, __LINE__);
+    BatteryTest other = t; // the current had changed
+    other.resume(at, s);
+    r.current = -500;
+    other.tick(at + 60000, s, r, true);
+    expect(other.discharged.missed == 60000, __LINE__);
+    r.current = -1000;
+    Status foreign = s;
+    foreign.task.cells = 3;
+    expect(!t.fits(foreign) && !t.fits(Status{}), __LINE__);
+    s.running = 6; // the discharge ended while the app was closed
+    reopen(60000);
+    expect(tick() == BatteryTest::TurnOff && t.discharged.missed == 60000, __LINE__);
+    reopen(1000); // closed again before it was turned off
+    expect(tick() == BatteryTest::TurnOff && t.discharged.missed == 60000, __LINE__);
+    s.running = 0;
+    tick();
+    expect(t.measured() && t.step() == BatteryTest::RestEmpty && !BatteryTest::load({}).running(), __LINE__);
+    s = {};
+    t.begin(setup, at);
+    expect(tick() == BatteryTest::Start, __LINE__);
+    s.running = 3, s.task = setup.charge;
+    const auto whole = t.save(); // a damaged file does no harm
+    for (const QString &key : whole.keys())
+        for (const QJsonValue &v : {QJsonValue(), QJsonValue("x"), QJsonValue(QJsonArray()), QJsonValue(-7)}) {
+            auto part = whole;
+            part[key] = v;
+            BatteryTest::load(part);
+            Remaining::load(part);
+        }
+    // Readings in the file, one of them too old
+    Bytes file;
+    const qint64 day = 86400000;
+    for (const History::Sample &v : {History::Sample{5, 1, 2, 3, 0}, {day, 4200, -1000, 25, 1}, {day + 500, 30000, 5000, {}, -1}})
+        History::pack(file, v);
+    const auto back = History::unpack(file + "torn", day + 1000);
+    expect(file.size() == 3 * History::record && back.size() == 2 && back[0].current == -1000 && back[0].temperature == 25 &&
+               back[0].task == 1 && back[1].pack == 30000 && !back[1].temperature && back[1].task == -1, __LINE__);
+    s = {};
     // Reasons to switch off: a lost balance lead and a cell far below the end voltage
     for (bool lead : {true, false}) {
         s = {}, r.cells = {};

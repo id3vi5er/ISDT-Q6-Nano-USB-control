@@ -60,8 +60,20 @@ class Program : public QWidget {
     }
     bool counting = false, seen = false; // seen: there were readings since connecting
     BatteryTest test;
-    qint64 cellsAt = 0, curveAt = 0, simulatedTime = 0;
+    qint64 cellsAt = 0, curveAt = 0, curveStart = 0, simulatedTime = 0;
     std::unique_ptr<QFile> curve;
+    // What outlasts a restart. Only the window that holds the lock reads and writes the files.
+    std::unique_ptr<QLockFile> lock;
+    qint64 origin = 0, savedAt = 0;
+    std::optional<BatteryTest> kept; // not finished when the app was closed
+    qint64 keptAt = 0;
+    QString keptCurve;
+    std::vector<History::Sample> earlier;
+    QByteArray unsaved;
+    Plan ran; // the task that count belongs to
+    bool away = false, offering = false;
+    std::pair<double, qsizetype> before; // for the lab test
+    QString documents = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + "/Q6 Control";
     QWidget *editCard, *testCard;
     QLineEdit *testName;
     QSpinBox *testNominal;
@@ -87,7 +99,8 @@ class Program : public QWidget {
     QPushButton *all = nullptr;
     std::unique_ptr<QSettings> settings;
     QTemporaryDir scratch;
-    qint64 now() const { return simulated ? simulatedTime : uptime.elapsed(); }
+    // Milliseconds since 1970, but never jumping while the app runs
+    qint64 now() const { return simulated ? simulatedTime : origin + uptime.elapsed(); }
     qint64 gap() const { return qMax(5000, simulated * 2000); }
     bool measures() const { return !offline || simulated; }
     bool linked() const { return !closed && view.has_value(); }
@@ -309,14 +322,15 @@ class Program : public QWidget {
             notes << test.problem;
         if (test.measured() && test.discharged.missed)
             notes << QString("%1 s without readings, the real capacity is higher").arg(test.discharged.missed / 1000);
+        if (test.measured() && test.discharged.bridged)
+            notes << QString("%1 s while this window was closed are estimated from the current before and after").arg(test.discharged.bridged / 1000);
         testNotes->setText(notes.join('\n'));
         testNotes->setVisible(!notes.isEmpty());
         for (auto l : {testIntro, testNotes}) // wrapped labels do not ask for enough height by themselves
             l->setMinimumHeight(qMax(0, l->heightForWidth(520)));
     }
     QString testDir() const {
-        return testing ? scratch.path()
-                       : QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + "/Q6 Control";
+        return testing ? scratch.path() : documents;
     }
     // A sleeping PC reads nothing, and the test would not go on
     static void keepAwake([[maybe_unused]] bool on) {
@@ -368,6 +382,7 @@ class Program : public QWidget {
         test.begin(s, now());
         reading.cells = {};
         cellsAt = curveAt = -1000000000;
+        curveStart = now();
         keepAwake(true);
         QDir().mkpath(testDir());
         curve = std::make_unique<QFile>(testDir() + "/" + QDateTime::currentDateTime().toString("yyyy-MM-dd HH-mm-ss") + ".csv");
@@ -376,6 +391,7 @@ class Program : public QWidget {
         else
             message("Could not write the measurements to " + testDir() + ".", true);
         stepTest();
+        saveSession();
         if (queued)
             next();
         refresh();
@@ -384,6 +400,7 @@ class Program : public QWidget {
     void stepTest() {
         if (!test.running())
             return;
+        const auto before = test.step();
         switch (test.tick(now(), *view, reading, !order && !queued, gap())) {
         case BatteryTest::Start:
             queued = Order{Act::Set, test.plan(), true, view->noLead && test.plan().lithium()};
@@ -397,7 +414,7 @@ class Program : public QWidget {
         }
         if (curve && curve->isOpen() && now() - curveAt >= 5000) {
             curveAt = now();
-            QStringList row{QString::number(now() / 1000), QString::number(test.step()),
+            QStringList row{QString::number((now() - curveStart) / 1000), QString::number(test.step()),
                             QString::number(reading.pack / 1000., 'f', 3), QString::number(reading.current / 1000., 'f', 3),
                             reading.temperature ? QString::number(*reading.temperature) : QString()};
             for (int mv : reading.cells)
@@ -407,6 +424,8 @@ class Program : public QWidget {
         }
         if (!test.running())
             endTest();
+        else if (test.step() != before)
+            saveSession();
     }
     // Break the test off. The charger ends its current task by itself, so switch off only where that is wanted.
     void stopTest(QString why, bool switchOff) {
@@ -421,6 +440,7 @@ class Program : public QWidget {
         keepAwake(false);
         const QString data = curve ? QFileInfo(*curve).fileName() : QString();
         curve.reset();
+        saveSession();
         const bool failed = test.step() == BatteryTest::Failed;
         message(failed ? "Battery test stopped. " + test.problem : "Battery test finished.", failed);
         if (!test.measured())
@@ -445,7 +465,8 @@ class Program : public QWidget {
                               QString::number(test.setup.discharge.target),
                               test.resistance ? QString::number(*test.resistance, 'f', 0) : QString(),
                               w ? QString::number(w->second) : QString(), QString::number(d.missed / 1000),
-                              quoted(test.problem), quoted(data)};
+                              quoted(test.problem + (d.bridged ? QString(test.problem.isEmpty() ? "" : " ") + QString("%1 s estimated").arg(d.bridged / 1000) : "")),
+                              quoted(data)};
         list.write((row.join(',') + "\n").toUtf8());
     }
     void choose(int mode, int chem) {
@@ -870,7 +891,10 @@ class Program : public QWidget {
         });
         span->setCurrentIndex(qBound(0, settings->value("history/span", 1).toInt(), span->count() - 1));
         history->setSpan(span->currentIndex());
+        origin = QDateTime::currentMSecsSinceEpoch();
         uptime.start();
+        if (!offline || (testing && simulated))
+            loadSession();
         connect(battery, &QComboBox::currentIndexChanged, this, [this](int c) { choose(draft.mode, c); });
         auto change = [this] {
             draft.cells = cells->currentData().toInt();
@@ -1299,7 +1323,23 @@ class Program : public QWidget {
     void record() {
         const bool on = (view->running && !view->finished()) || view->dcOn;
         const int mode = view->dcOn ? 3 : view->task.mode;
-        history->add({now(), reading.pack, reading.current, reading.temperature, on ? mode : -1});
+        const Plan &running = view->dcOn ? view->dc : view->task;
+        const History::Sample sample{now(), reading.pack, reading.current, reading.temperature, on ? mode : -1};
+        if (!earlier.empty())
+            history->restore(std::exchange(earlier, {}));
+        history->add(sample);
+        if (lock)
+            History::pack(unsaved, sample);
+        if (std::exchange(away, false) && counting) {
+            if (on && mode == counted && running == ran)
+                count.resume(mode == 1);
+            else { // it ended while the app was closed
+                count.lose(now());
+                counting = false;
+            }
+        }
+        if (on)
+            ran = running;
         if (on && (!counting || mode != counted)) {
             count = {};
             count.partial = !seen;
@@ -1316,9 +1356,141 @@ class Program : public QWidget {
             resting = reading.pack;
         counting = on;
         seen = true;
+        if (lock && !testing && now() - savedAt >= 10000)
+            saveSession();
+    }
+    QString sessionFile(const char *name) const { return QFileInfo(settings->fileName()).absolutePath() + "/" + name; }
+    // Readings go to the end of one file, the state of the test and the counters replace a small second one.
+    void saveSession() {
+        if (!lock)
+            return;
+        savedAt = now();
+        QFile readings(sessionFile("history.bin"));
+        if (!unsaved.isEmpty()) {
+            const bool large = readings.size() > 8000000;
+            if (large && earlier.empty())
+                unsaved = history->packed();
+            if (readings.open(large ? QIODevice::WriteOnly : QIODevice::WriteOnly | QIODevice::Append) && readings.write(unsaved) == unsaved.size())
+                unsaved.clear();
+            if (unsaved.size() > 1000000) // the disk refuses them
+                unsaved.clear();
+        }
+        const BatteryTest &t = kept ? *kept : test;
+        QJsonObject o{{"version", 1}, {"at", double(kept ? keptAt : savedAt)}, {"count", count.save()}, {"counting", counting},
+                      {"counted", counted}, {"ran", ran.save()}, {"resting", resting}, {"remaining", untilEmpty.save()},
+                      {"curveStart", double(curveStart)}};
+        if (t.running()) {
+            o["test"] = t.save();
+            o["curve"] = kept ? keptCurve : curve ? QFileInfo(*curve).fileName() : QString();
+        }
+        QSaveFile file(sessionFile("session.json"));
+        if (file.open(QIODevice::WriteOnly)) {
+            file.write(QJsonDocument(o).toJson(QJsonDocument::Compact));
+            file.commit();
+        }
+    }
+    void loadSession() {
+        QDir().mkpath(sessionFile(""));
+        lock = std::make_unique<QLockFile>(sessionFile("session.lock"));
+        lock->setStaleLockTime(0); // only a program that is gone loses it
+        if (!lock->tryLock(0)) {
+            lock.reset();
+            return;
+        }
+        QFile file(sessionFile("session.json"));
+        QJsonObject o;
+        if (file.open(QIODevice::ReadOnly))
+            o = QJsonDocument::fromJson(file.readAll()).object();
+        if (o["version"].toInt() == 1) {
+            const qint64 at = qint64(o["at"].toDouble());
+            if (!simulated && at >= origin) // the clock was set back
+                origin = at + 1;
+            count = Count::load(o["count"]);
+            counting = o["counting"].toBool();
+            counted = o["counted"].toInt(-1);
+            ran = Plan::load(o["ran"]);
+            resting = o["resting"].toInt();
+            untilEmpty = Remaining::load(o["remaining"].toObject());
+            curveStart = qint64(o["curveStart"].toDouble());
+            away = true;
+            if (const auto t = BatteryTest::load(o["test"].toObject()); t.running()) {
+                kept = t;
+                keptAt = at;
+                keptCurve = QFileInfo(o["curve"].toString()).fileName();
+            }
+        }
+        QFile readings(sessionFile("history.bin"));
+        if (readings.open(QIODevice::ReadOnly)) {
+            earlier = History::unpack(readings.readAll(), now() + 1);
+            readings.close();
+            QByteArray all; // without what is too old, and without a torn end
+            for (const auto &s : earlier)
+                History::pack(all, s);
+            QSaveFile clean(readings.fileName());
+            if (clean.open(QIODevice::WriteOnly)) {
+                clean.write(all);
+                clean.commit();
+            }
+        }
+    }
+    // The app was closed during a battery test. Go on only if the user says that it is the same battery.
+    void offerTest() {
+        const auto end = qScopeGuard([this] { offering = false; }); // readings go on while the question is open
+        if (!kept || !linked())
+            return;
+        bool yes = true;
+        if (kept->fits(*view) && !testing) {
+            confirming = true;
+            refresh();
+            const qint64 minutes = qMax<qint64>(0, now() - keptAt) / 60000;
+            const auto name = kept->setup.name;
+            yes = QMessageBox::question(
+                      this, "Battery test",
+                      QString("The battery test%1 (%2 %3S) was not finished when this window was closed %4 ago.\n\n%5\n\n"
+                              "Go on only if the same battery is still connected. Continue the test?")
+                          .arg(name.isEmpty() ? "" : " of " + name, Plan::battery(kept->setup.charge.chemistry))
+                          .arg(kept->setup.charge.cells)
+                          .arg(minutes < 1     ? QString("less than a minute")
+                               : minutes < 120 ? QString("%1 min").arg(minutes)
+                                               : QString("%1 h").arg(minutes / 60),
+                               view->running && !view->finished() ? "The charger is still at it: " + view->task.describe()
+                                                                  : "The next step starts right after that."),
+                      QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes;
+            confirming = false;
+            if (!linked()) { // ask again after the next connection
+                refresh();
+                return;
+            }
+        }
+        const bool fits = kept->fits(*view);
+        test = *kept;
+        kept.reset();
+        if (!keptCurve.isEmpty()) {
+            curve = std::make_unique<QFile>(testDir() + "/" + keptCurve);
+            if (!curve->open(QIODevice::Append | QIODevice::Text))
+                curve.reset();
+        }
+        showPage(true);
+        test.resume(now(), *view);
+        if (yes && fits) {
+            cellsAt = curveAt = -1000000000;
+            keepAwake(true);
+            message("The battery test goes on.");
+            stepTest();
+            saveSession();
+            if (queued)
+                next();
+        } else {
+            test.stop(yes ? "Something else happened on the charger while this window was closed."
+                          : "Not continued after the window was closed.");
+            endTest();
+        }
+        refresh();
     }
     // One round of readings is complete.
     void settle() {
+        if (kept && !std::exchange(offering, true))
+            QTimer::singleShot(0, this, [this] { offerTest(); });
         stepTest();
         refresh();
         if (queued)
@@ -1353,6 +1525,10 @@ class Program : public QWidget {
     // The charger keeps going when this window closes, so ask first.
     void closeEvent(QCloseEvent *event) override {
         askToClose(event);
+        if (event->isAccepted()) {
+            saveSession();
+            lock.reset(); // the next window takes over
+        }
         if (!event->isAccepted())
             toOverview &= leaving; // it closes as soon as the output is off
         else if (toOverview) {     // both windows need the connection for themselves
@@ -1365,6 +1541,32 @@ class Program : public QWidget {
         }
     }
     void askToClose(QCloseEvent *event) {
+        if (test.running() && !confirming && linked() && lock) {
+            confirming = true;
+            QMessageBox box(QMessageBox::Question, "Battery test",
+                            (view->running && !view->finished() ? "The charger goes on with this step and ends it by itself:\n" + view->task.describe()
+                                                                : QString("The next step waits until then.")) +
+                                "\n\nThe test goes on when you open this window again. Until then no new step starts, so "
+                                "an empty battery stays empty. Time without readings can make the result less accurate.",
+                            QMessageBox::Cancel, this);
+            const auto later = box.addButton("Close, continue later", QMessageBox::AcceptRole);
+            const auto stop = box.addButton("Stop test", QMessageBox::DestructiveRole);
+            box.setDefaultButton(QMessageBox::Cancel);
+            box.exec();
+            confirming = false;
+            if (box.clickedButton() == later)
+                return;
+            if (box.clickedButton() == stop) {
+                stopTest("The window was closed.", false);
+                if (!linked() || !view->active())
+                    return;
+                request({Act::Off, {}});
+                leaving = true;
+            }
+            event->ignore();
+            refresh();
+            return;
+        }
         if (test.running() && !confirming && linked() && !view->active()) { // resting, nothing is on
             confirming = true;
             const bool stay = QMessageBox::question(this, "Battery test", "The battery test is not finished. Close anyway?",
@@ -1401,6 +1603,7 @@ class Program : public QWidget {
         auto expect = [](bool ok, const char *why) { require(ok, why); };
         if (step == 0) {
             step++;
+            expect(lock && !kept && earlier.empty(), "The files for a restart are not new.");
             testMode->click();
             testName->setText("Lab");
             testNominal->setValue(500);
@@ -1429,11 +1632,31 @@ class Program : public QWidget {
                 poll.start(1);
             return;
         }
-        if (test.running()) {
+        if (step == 3 && test.discharged.charge > 150) { // as if the app was closed for a minute
+            step++;
+            before = {test.discharged.charge, qsizetype(history->size())};
+            expect(test.step() == BatteryTest::Discharge && counting, "No discharge to interrupt.");
+            saveSession();
+            lock.reset();
+            curve.reset();
+            history->clear();
+            test = {}, count = {}, untilEmpty = {};
+            counting = seen = false;
+            simulatedTime += 60000;
+            loadSession();
+            expect(lock && kept && counting && qsizetype(earlier.size()) == before.second, "The interrupted test was not found.");
+            expect(kept->discharged.charge == before.first && untilEmpty.possible(), "The interrupted test has changed.");
+        }
+        if (step == 4 && test.running()) {
+            step++;
+            expect(!kept && curve && curve->isOpen() && qsizetype(history->size()) > before.second, "The test does not go on.");
+        }
+        if (test.running() || kept) {
             if (!order && !queued && !busy)
                 poll.start(1);
             return;
         }
+        expect(step == 5 && test.discharged.bridged >= 60000 && !test.discharged.missed, "The pause was not filled in.");
         expect(test.step() == BatteryTest::Done && !view->active(), qUtf8Printable("Test broke off: " + test.problem));
         grab().save("q6-battery-test-preview.png");
         const auto w = test.weakest();
@@ -1588,6 +1811,7 @@ class Program : public QWidget {
             QTimer::singleShot(simulated ? 100000 : 20000, this, [this] { fail(QString("Lab test timed out at step %1.").arg(step)); });
     }
     ~Program() override {
+        saveSession();
         keepAwake(false);
         closed = true;
         lab.disconnect(this);

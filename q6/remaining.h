@@ -20,6 +20,8 @@ class Remaining {
     std::vector<Point> points;
     double rest = 0, end = 0, label = 0, spacing = 1, amps = 0, charge = 0;
     qint64 worked = -1, finish = -1;
+    Plan plan;
+    int begun = 0; // mV
 
     static double line(double x, const Curve &from, const Curve &to) {
         if (x <= from.front())
@@ -86,14 +88,16 @@ class Remaining {
     }
 
   public:
-    // open: mV of the whole battery without load, just before the start. nominal: mAh on the label, 0 if unknown.
-    void begin(const Plan &p, int open, int nominal = 0) {
+    // voltage: mV of the whole battery without load, just before the start. nominal: mAh on the label, 0 if unknown.
+    void begin(const Plan &p, int voltage, int nominal = 0) {
         static constexpr Curve flat{3000, 3450, 3680, 3740, 3770, 3790, 3820, 3870, 3920, 3980, 4060, 4200},
             lipo{3270, 3610, 3690, 3730, 3770, 3800, 3840, 3870, 3950, 4020, 4110, 4200},
             nmc{3000, 3250, 3380, 3490, 3560, 3610, 3670, 3760, 3860, 3960, 4060, 4200},
             nca{2900, 3200, 3340, 3470, 3550, 3620, 3690, 3790, 3880, 3970, 4060, 4180};
         *this = {};
-        const double cell = p.cells > 0 ? double(open) / p.cells : 0;
+        plan = p;
+        begun = voltage;
+        const double cell = p.cells > 0 ? double(begun) / p.cells : 0;
         if (p.mode != 1 || !p.lithium() || p.chemistry == 3 || cell < p.target || cell > 4600)
             return;
         rest = cell;
@@ -131,6 +135,23 @@ class Remaining {
     }
     std::optional<qint64> time(qint64 at) const { return finish < 0 ? std::nullopt : std::optional(qMax<qint64>(0, finish - at)); }
     bool possible() const { return !curves.empty(); }
+    QJsonObject save() const {
+        QJsonArray all;
+        for (const Point &p : points)
+            all << QJsonArray{p.charge, p.volts, p.amps};
+        return {{"plan", plan.save()}, {"open", begun}, {"label", label}, {"points", all}, {"spacing", spacing}, {"amps", amps}, {"charge", charge}};
+    }
+    static Remaining load(const QJsonObject &o) {
+        Remaining r;
+        r.begin(Plan::load(o["plan"]), o["open"].toInt(), o["label"].toInt());
+        if (!r.possible())
+            return r;
+        for (const auto &v : o["points"].toArray())
+            if (const auto a = v.toArray(); a[2].toDouble() > 0)
+                r.points.push_back({a[0].toDouble(), a[1].toDouble(), a[2].toDouble()});
+        r.spacing = qMax(1., o["spacing"].toDouble()), r.amps = o["amps"].toDouble(), r.charge = o["charge"].toDouble();
+        return r;
+    }
     static QString describe(qint64 ms) {
         const qint64 minutes = (ms + 30000) / 60000, step = minutes > 30 ? 5 : 1, m = (minutes + step / 2) / step * step;
         return m < 1 ? QString("almost done") : m < 60 ? QString("about %1 min left").arg(m)

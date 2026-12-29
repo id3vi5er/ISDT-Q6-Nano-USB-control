@@ -62,6 +62,38 @@ class History : public QWidget {
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
         setMouseTracking(true);
     }
+    // For the file that keeps the readings while the app is closed: 19 bytes each
+    static constexpr int record = 19;
+    static void pack(QByteArray &to, const Sample &s) {
+        QDataStream out(&to, QIODevice::Append);
+        out << s.at << qint32(s.pack) << qint32(s.current) << qint16(s.temperature.value_or(-32768)) << qint8(s.task);
+    }
+    static std::vector<Sample> unpack(const QByteArray &from, qint64 now) {
+        std::vector<Sample> all;
+        QDataStream in(from);
+        for (qsizetype i = from.size() / record; i > 0; i--) {
+            qint64 at;
+            qint32 pack, current;
+            qint16 temperature;
+            qint8 task;
+            in >> at >> pack >> current >> temperature >> task;
+            if (at < now - keep * 1000LL || at >= now || (!all.empty() && at < all.back().at))
+                continue;
+            all.push_back({at, pack, current, temperature == -32768 ? std::nullopt : std::optional<int>(temperature), task});
+        }
+        return all;
+    }
+    QByteArray packed() const {
+        QByteArray all;
+        for (const Sample &s : samples)
+            pack(all, s);
+        return all;
+    }
+    void restore(const std::vector<Sample> &earlier) {
+        samples.insert(samples.begin(), earlier.begin(), earlier.end());
+        update();
+    }
+    void clear() { samples.clear(); }
     void add(const Sample &s) {
         samples.push_back(s);
         // Forget what no span can show. In larger steps, because this moves the whole list.

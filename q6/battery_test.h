@@ -8,14 +8,18 @@ namespace q6 {
 struct Count {
     double charge = 0, energy = 0; // mAh, mWh, without direction
     qint64 time = 0, missed = 0;   // ms measured, ms without readings (USB unplugged, PC asleep)
+    qint64 bridged = 0;            // part of time: the app was closed, but the current was the same before and after
     bool partial = false;          // the task was already running when the app connected
     void add(qint64 at, int ma, int mv, qint64 gap) {
         const double i = qAbs(double(ma)), w = i * mv / 1000;
+        const bool bridge = std::exchange(away, false) && steady && lastMa >= 50 && qAbs(i - lastMa) <= lastMa * .05;
         if (last >= 0) {
             const qint64 dt = at - last;
-            if (dt > gap)
+            if (dt > gap && !bridge)
                 missed += dt;
             else {
+                if (dt > gap)
+                    bridged += dt;
                 const double hours = dt / 3.6e6;
                 charge += (i + lastMa) / 2 * hours;
                 energy += (w + lastMw) / 2 * hours;
@@ -25,6 +29,29 @@ struct Count {
         last = at;
         lastMa = i;
         lastMw = w;
+    }
+    // The app was closed in between and the task went on. constant: the charger holds the current in this task.
+    void resume(bool constant) {
+        away = true;
+        steady = constant;
+    }
+    // The task ended in between, nobody knows when
+    void lose(qint64 at) {
+        if (last >= 0 && at > last)
+            missed += at - last;
+        last = -1;
+    }
+    QJsonArray save() const {
+        return {charge, energy, double(time), double(missed), double(bridged), partial, double(last), lastMa, lastMw};
+    }
+    static Count load(const QJsonValue &v) {
+        const auto a = v.toArray();
+        Count c;
+        c.charge = a[0].toDouble(), c.energy = a[1].toDouble();
+        c.time = qint64(a[2].toDouble()), c.missed = qint64(a[3].toDouble()), c.bridged = qint64(a[4].toDouble());
+        c.partial = a[5].toBool();
+        c.last = qint64(a[6].toDouble(-1)), c.lastMa = a[7].toDouble(), c.lastMw = a[8].toDouble();
+        return c;
     }
     static QString clock(qint64 ms) {
         const qint64 s = ms / 1000;
@@ -36,12 +63,14 @@ struct Count {
                    .arg(energy / 1000, 0, 'f', 2)
                    .arg(clock(time)) +
                (missed ? QString("   ·   %1 s not measured").arg(missed / 1000) : QString()) +
+               (bridged ? QString("   ·   %1 s estimated").arg(bridged / 1000) : QString()) +
                (partial ? "   ·   since connecting" : "");
     }
 
   private:
     qint64 last = -1;
     double lastMa = 0, lastMw = 0;
+    bool away = false, steady = false;
 };
 
 // Charge, rest, discharge, rest, then recharge for storage or fully. The discharge from full to empty is the
@@ -82,6 +111,64 @@ class BatteryTest {
     }
     const Plan &plan() const {
         return now == Charge ? setup.charge : now == Discharge ? setup.discharge : setup.refill;
+    }
+    // After the app was closed: is the charger still where this test can go on?
+    bool fits(const Status &s) const {
+        if (now == RestFull || now == RestEmpty || !launched)
+            return !s.active();
+        const Plan &p = plan();
+        return s.finished() || ended ||
+               (s.running && s.task.mode == p.mode && s.task.chemistry == p.chemistry && (s.task.cells == p.cells || p.peak()));
+    }
+    void resume(qint64 at, const Status &s) {
+        low = -1;
+        if (!launched || now == RestFull || now == RestEmpty)
+            return;
+        Count &c = now == Charge ? charged : now == Discharge ? discharged : refilled;
+        if (s.running && !s.finished())
+            c.resume(now == Discharge);
+        else if (!ended)
+            c.lose(at);
+        if (s.finished())
+            ended = false; // turn it off, again if need be
+    }
+    QJsonObject save() const {
+        QJsonArray each;
+        for (int mv : cells)
+            each << mv;
+        QJsonObject o{{"name", setup.name}, {"nominal", setup.nominal}, {"charge", setup.charge.save()},
+                      {"discharge", setup.discharge.save()}, {"refill", setup.refill.save()}, {"charged", charged.save()},
+                      {"discharged", discharged.save()}, {"refilled", refilled.save()}, {"full", full}, {"cells", each},
+                      {"problem", problem}, {"step", int(now)}, {"since", double(since)}, {"loaded", double(loaded)},
+                      {"launched", launched}, {"ended", ended}, {"complete", complete}};
+        if (resistance)
+            o["resistance"] = *resistance;
+        if (hottest)
+            o["hottest"] = *hottest;
+        return o;
+    }
+    // Idle if there is nothing useful in it
+    static BatteryTest load(const QJsonObject &o) {
+        BatteryTest t;
+        t.setup = {o["name"].toString(), o["nominal"].toInt(), Plan::load(o["charge"]), Plan::load(o["discharge"]), Plan::load(o["refill"])};
+        const int step = o["step"].toInt();
+        if (step <= Idle || step > Failed || !t.setup.charge.valid() || !t.setup.discharge.valid() ||
+            (t.setup.refill.mode >= 0 && !t.setup.refill.valid()) || t.setup.nominal <= 0)
+            return {};
+        t.charged = Count::load(o["charged"]), t.discharged = Count::load(o["discharged"]), t.refilled = Count::load(o["refilled"]);
+        t.full = o["full"].toInt();
+        const auto each = o["cells"].toArray();
+        for (int i = 0; i < 6; i++)
+            t.cells[i] = each.at(i).toInt(); // 0 if there are fewer
+        if (o.contains("resistance"))
+            t.resistance = o["resistance"].toDouble();
+        if (o.contains("hottest"))
+            t.hottest = o["hottest"].toInt();
+        t.problem = o["problem"].toString();
+        t.now = Step(step);
+        t.since = qint64(o["since"].toDouble()), t.loaded = qint64(o["loaded"].toDouble(-1));
+        t.launched = o["launched"].toBool(), t.ended = o["ended"].toBool(), t.complete = o["complete"].toBool();
+        return t;
     }
     qint64 restLeft(qint64 at) const { return qMax<qint64>(0, rest - (at - since)); }
     double percent() const { return setup.nominal ? discharged.charge * 100 / setup.nominal : 0; }
