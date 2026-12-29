@@ -35,10 +35,12 @@ Run `./Q6-Control` and choose **Control**, or run `./Q6-Control --program`. **Pr
 - **DC Power**: type a voltage (2.0 to 30.0 V) and current limit (0.2 to 5.0 A) and press Enter or **Set**. **Turn on** switches the output on with those values. While it is on, Enter or **Set** changes it live, at 5 V per second.
 - **Charge, Discharge, Storage**: choose type, cells, target and current. **Set** stores them without starting. **Start** asks for confirmation, then starts.
 - **Turn off** / **Stop** works at any time, also for tasks started on the charger. The charger's own keys keep working.
-- The bottom panel shows measured output voltage and current in large digits, with power and input voltage below, about twice a second. On a Q6nano it also shows the temperature inside the charger.
+- Measured output voltage and current are shown in large digits, with power and input voltage below, about twice a second. On the DC Power page they stand right below the values you set, on the other pages in a panel at the bottom. On a Q6nano it also shows the temperature inside the charger.
 - Below that it counts charge (mAh), energy (Wh) and time of the running or last task. The charger does not send these over USB, so the app adds up its readings. It says so if readings are missing.
 - **Connection…** switches between the USB cable and a [Wi-Fi bridge](../../bridge/README.md), an ESP32-S3 on the charger's USB port. Both windows use the same setting. It stays locked while the output is on. A battery test ends when the connection is lost, and the charger then finishes the step it is in. So prefer the USB cable for it.
 - **History** on the right plots voltage, current and power in one diagram and the temperature in a second one below, over the last minute up to the last 24 hours. Every line has its own scale in its own colour. The buttons show or hide each one, the mouse wheel over the diagram changes the time span. The temperature line changes its colour from cool (20 °C) to hot (60 °C). Shaded areas mark a running task. Point at the plots to read all values at that time. The readings are kept only while the window is open.
+- **Overview** closes this window and opens the dashboard with the cell voltages. The history is lost with the window.
+- **Dark mode** / **Light mode** changes the look of both windows. Until you use it they follow the system. `--dark` and `--light` choose for one run.
 - Closing the window while the output is on asks whether to turn it off. If USB is unplugged or the app crashes, the output **stays on**. The firmware has no USB watchdog.
 
 DC Power needs the balance lead unplugged. The app warns if it already measures 1 V or more at the output.

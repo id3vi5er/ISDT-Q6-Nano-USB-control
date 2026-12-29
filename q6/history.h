@@ -1,4 +1,5 @@
 #pragma once
+#include "theme.h"
 #include <QtWidgets>
 #include <algorithm>
 #include <cmath>
@@ -34,23 +35,23 @@ class History : public QWidget {
     }
     static QColor ink(int c) {
         static const char *inks[] = {"#1f5fd0", "#d02f2f", "#7a4bb5", "#d99000"};
-        return QColor(inks[c]);
+        return Theme::color(inks[c]);
     }
     // The temperature line takes its colour from its value: cool below 20 °C, hot from 60 °C.
     static QColor heat(double celsius) {
-        static const std::pair<double, QColor> marks[] = {
+        static const std::pair<double, const char *> marks[] = {
             {20, "#2b8fc4"}, {32, "#2a9d6f"}, {42, "#d99000"}, {52, "#dd5a1a"}, {60, "#c4161c"}};
         if (celsius <= marks[0].first)
-            return marks[0].second;
+            return Theme::color(marks[0].second);
         for (int i = 1; i < int(std::size(marks)); i++)
             if (celsius < marks[i].first) {
                 const double f = (celsius - marks[i - 1].first) / (marks[i].first - marks[i - 1].first);
-                const QColor a = marks[i - 1].second, b = marks[i].second;
+                const QColor a = Theme::color(marks[i - 1].second), b = Theme::color(marks[i].second);
                 return QColor::fromRgbF(float(a.redF() + f * (b.redF() - a.redF())),
                                         float(a.greenF() + f * (b.greenF() - a.greenF())),
                                         float(a.blueF() + f * (b.blueF() - a.blueF())));
             }
-        return marks[std::size(marks) - 1].second;
+        return Theme::color(marks[std::size(marks) - 1].second);
     }
     QString empty = "Waiting for USB readings";
     int gap = 5000; // ms without readings that break the line
@@ -182,19 +183,19 @@ class History : public QWidget {
     }
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
-        p.fillRect(rect(), Qt::white);
+        p.fillRect(rect(), Theme::color("white"));
         p.setRenderHint(QPainter::Antialiasing);
         QFont font = this->font();
         font.setPixelSize(12);
         p.setFont(font);
-        const QColor muted("#627877");
+        const QColor muted(Theme::color("#627877"));
         QList<int> electric;
         for (int c : {Voltage, Current, Power})
             if (shown[c])
                 electric << c;
         const bool warmth = shown[Temperature];
         if (samples.empty() || (electric.isEmpty() && !warmth)) {
-            p.setPen(QColor("#567371"));
+            p.setPen(Theme::color("#567371"));
             p.drawText(rect(), Qt::AlignCenter, samples.empty() ? empty : "Choose what to show");
             return;
         }
@@ -219,7 +220,7 @@ class History : public QWidget {
             if (it->task >= 0 && it->task < 4) {
                 const double left = x(it->at), wide = qMax(1., x(last->at) - left);
                 for (const auto &[channels, area] : plots)
-                    p.fillRect(QRectF(left, area.top(), wide, area.height()), QColor("#f0f6f4"));
+                    p.fillRect(QRectF(left, area.top(), wide, area.height()), Theme::color("#f0f6f4"));
                 if (wide > p.fontMetrics().horizontalAdvance(names[it->task]) + 8) {
                     p.setPen(muted);
                     p.drawText(QRectF(left, 0, wide, 18), Qt::AlignCenter, names[it->task]);
@@ -231,7 +232,7 @@ class History : public QWidget {
         for (int s = 0; s <= seconds; s += spans[span].line) {
             const double at = all.right() - double(s) / seconds * all.width();
             const bool labelled = s % spans[span].label == 0;
-            p.setPen(QColor(labelled ? "#cddad7" : "#e4ecea"));
+            p.setPen(Theme::color(labelled ? "#cddad7" : "#e4ecea"));
             for (const auto &[channels, area] : plots)
                 p.drawLine(QPointF(at, area.top()), QPointF(at, area.bottom()));
             if (labelled && !under) {
@@ -240,7 +241,7 @@ class History : public QWidget {
             }
         }
         if (under) {
-            p.setPen(QColor("#193638"));
+            p.setPen(Theme::color("#193638"));
             const double w = 110;
             p.drawText(QRectF(qBound(all.left(), x(under->at) - w / 2, all.right() + 12 - w), all.bottom() + 1, w, 18),
                        Qt::AlignCenter, ago(samples.back().at - under->at));
@@ -250,15 +251,15 @@ class History : public QWidget {
     }
     template <class X>
     void plot(QPainter &p, const QList<int> &channels, const QRectF &area, X x, const Sample *under) const {
-        const QColor muted("#627877"), dark("#193638");
+        const QColor muted(Theme::color("#627877")), dark(Theme::color("#193638"));
         const int lines = std::clamp(int(area.height() / 38), 2, 8);
         for (int i = 0; i <= lines; i++) {
             const double at = area.bottom() - i * area.height() / lines;
-            p.setPen(QColor("#cddad7"));
+            p.setPen(Theme::color("#cddad7"));
             p.drawLine(QPointF(area.left(), at), QPointF(area.right(), at));
         }
         if (under) {
-            p.setPen(QColor("#627877"));
+            p.setPen(Theme::color("#627877"));
             p.drawLine(QPointF(x(under->at), area.top()), QPointF(x(under->at), area.bottom()));
         }
         QFont bold = p.font(), normal = p.font();
@@ -299,7 +300,7 @@ class History : public QWidget {
             }
             line(p, channel, x, y);
             if (now) {
-                p.setPen(QPen(Qt::white, 2));
+                p.setPen(QPen(Theme::color("white"), 2));
                 p.setBrush(colour);
                 p.drawEllipse(QPointF(under ? x(under->at) : area.right(), y(*now)), 4.5, 4.5);
             }

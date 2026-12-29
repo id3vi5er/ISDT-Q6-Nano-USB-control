@@ -58,9 +58,9 @@ class Plot : public QWidget {
             lo = qMax(0., lo);
         for (int i = 0; i < 5; i++) {
             double y = area.top() + i * area.height() / 4.;
-            p.setPen(QColor("#dde7e6"));
+            p.setPen(Theme::color("#dde7e6"));
             p.drawLine(QPointF(area.left(), y), QPointF(area.right(), y));
-            p.setPen(QColor("#627877"));
+            p.setPen(Theme::color("#627877"));
             if (!samples.empty())
                 p.drawText(QRectF(0, y - 9, 48, 18), Qt::AlignVCenter | Qt::AlignRight,
                            QString::number(hi - i * (hi - lo) / 4., 'f', hi - lo < .25 ? 3 : 2));
@@ -68,7 +68,7 @@ class Plot : public QWidget {
                        Qt::AlignCenter, i == 4 ? "0 s" : QString("−%1 s").arg(120 - 30 * i));
         }
         if (samples.empty()) {
-            p.setPen(QColor("#567371"));
+            p.setPen(Theme::color("#567371"));
             p.drawText(area, Qt::AlignCenter, "Waiting for USB readings");
             return;
         }
@@ -87,7 +87,7 @@ class Plot : public QWidget {
             else
                 path.lineTo(pt);
         }
-        QColor ink(channel ? "#3d64cc" : "#008876");
+        QColor ink(Theme::color(channel ? "#3d64cc" : "#008876"));
         p.setPen(QPen(ink, 2.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         p.drawPath(path);
         p.setBrush(ink);
@@ -184,7 +184,7 @@ class Panel : public QWidget {
         setWindowTitle(demo ? "Q6 Control  /  Demo" : "Q6 Control");
         resize(995, 675);
         setObjectName("window");
-        setStyleSheet(R"(
+        const QString sheet = R"(
         QWidget {font: 14px "Roboto"; color:#193638;}
         #window {background:#f1f5f4;}
         #head {background:#122e31;}
@@ -211,8 +211,8 @@ class Panel : public QWidget {
         QComboBox::drop-down {width:17px;border:none;}
         QComboBox QAbstractItemView {background:white;color:#193638;selection-background-color:#d6eee7;selection-color:#193638;}
         QToolTip {background:#122e31;color:white;padding:5px;}
-        QMessageBox, QInputDialog, QLineEdit {background:white;color:#193638;}
-        )");
+        QDialog, QLineEdit {background:white;color:#193638;}
+        )";
         auto root = new QVBoxLayout(this);
         root->setContentsMargins(0, 0, 0, 0);
         root->setSpacing(0);
@@ -257,6 +257,7 @@ class Panel : public QWidget {
                     stop("Monitoring is off while the control window uses the charger. Close it, then select Connect.");
                 controls = new Program(false, false);
                 controls->setAttribute(Qt::WA_DeleteOnClose);
+                controls->offerOverview([this] { comeBack(); });
             }
             controls->showNormal();
             controls->raise();
@@ -291,6 +292,13 @@ class Panel : public QWidget {
                 stop({});
             updateUi();
             note->setText("Now set to " + Link::name() + ". Select Connect.");
+        });
+        auto look = button("");
+        h->addWidget(look);
+        connect(look, &QPushButton::clicked, this, [] { Theme::toggle(); });
+        Theme::follow(this, [this, look, sheet] {
+            setStyleSheet(Theme::css(sheet));
+            look->setText(Theme::other());
         });
         h->addWidget(link = button("Connect", "connect"));
         root->addWidget(head);
@@ -645,6 +653,13 @@ class Panel : public QWidget {
             if (!paused)
                 begin(Mode::Monitor);
         });
+    }
+    // From the control window, which has just closed its connection
+    void comeBack() {
+        showNormal();
+        raise();
+        activateWindow();
+        QTimer::singleShot(300, this, [this] { start(); });
     }
     void start() {
         if (linked)
@@ -1007,6 +1022,11 @@ int main(int argc, char **argv) {
          preview = args.contains("--preview");
     bool lab = args.contains("--lab") || args.contains("--lab-test"), program = args.contains("--program"),
          labTest = args.contains("--lab-test"), older = lab && args.removeAll("Q6nano") > 0;
+    std::optional<Theme::Mode> look;
+    if (args.removeAll("--dark"))
+        look = Theme::Dark;
+    if (args.removeAll("--light"))
+        look = Theme::Light;
     const bool batteryTest = args.contains("--battery-test"), battery = batteryTest || args.contains("--lab-battery");
     lab |= battery;
     labTest |= batteryTest;
@@ -1014,7 +1034,7 @@ int main(int argc, char **argv) {
     if (args.size() > 1 ||
         (!args.empty() && !lab && !program && !check && !self && !preview && !args.contains("--demo"))) {
         (help ? std::cout : std::cerr)
-            << "Q6-Control [--lab | --lab-battery | --program | --demo | --check | --self-test | --preview] [--bridge HOST]\n"
+            << "Q6-Control [--lab | --lab-battery | --program | --demo | --check | --self-test | --preview] [--bridge HOST] [--dark | --light]\n"
                "  No option    Open the USB dashboard for Q6nanoB 1.2.0.11 and Q6nano 1.1.0.12\n"
                "  --lab        Edit and test programs in the offline lab. Add Q6nano for that model\n"
                "  --lab-battery  The lab for the Q6nano with a simulated battery, much faster than real time\n"
@@ -1023,6 +1043,7 @@ int main(int argc, char **argv) {
                "  --check      Query the charger once without changing settings\n"
                "  --self-test  Run offline tests\n"
                "  --preview    Save a simulated dashboard to q6-preview.png\n"
+               "  --dark, --light  Use this look now, whatever is set\n"
                "  --bridge HOST  Use this Wi-Fi bridge now, whatever is set under Connection\n";
         return help ? 0 : 2;
     }
@@ -1035,8 +1056,17 @@ int main(int argc, char **argv) {
 #endif
     app.setStyle("Fusion");
     app.setApplicationName("Q6 Control");
+    if (!look && (self || preview || check || labTest))
+        look = Theme::Light; // the same everywhere
+    Theme::begin(look);
     if (lab || program) {
+        std::unique_ptr<Panel> overview;
         Program panel(lab, labTest, older || battery ? "Q6nano" : "Q6nanoB", batteryTest ? 10 : battery ? 3 : 0);
+        if (!lab)
+            panel.offerOverview([&] {
+                overview = std::make_unique<Panel>(false, false);
+                overview->comeBack();
+            });
         panel.show();
         return app.exec();
     }

@@ -29,7 +29,7 @@ class ProgramField : public QComboBox {
         QComboBox::paintEvent(event);
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
-        p.setPen(QPen(QColor("#57706f"), 1.7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setPen(QPen(Theme::color("#57706f"), 1.7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         int x = width() - 18, y = height() / 2;
         p.drawPolyline(QPolygon{{x - 4, y - 2}, {x, y + 2}, {x + 4, y - 2}});
     }
@@ -84,7 +84,13 @@ class Program : public QWidget {
     TestView *testView;
     QComboBox *battery, *cells, *target, *current, *profiles;
     QPushButton *modes[4], *where = nullptr, *reset, *apply, *start, *off, *reload, *save, *remove;
-    QWidget *editor;
+    QWidget *outputCard;
+    QVBoxLayout *dcOutput;
+    QHBoxLayout *dcSmall, *dcLine, *actions, *cardLine, *cardNow, *cardSmall;
+    std::optional<bool> joined;
+    bool warned = false, toOverview = false;
+    std::function<void()> overview;
+    QPushButton *all = nullptr;
     std::unique_ptr<QSettings> settings;
     QTemporaryDir scratch;
     qint64 now() const { return simulated ? simulatedTime : uptime.elapsed(); }
@@ -100,11 +106,13 @@ class Program : public QWidget {
         return free() && (tester || draft.valid()) && !view->active() && !test.running();
     }
     void refresh() {
-        editor->setEnabled(!loading && !confirming);
+        const bool edit = !loading && !confirming; // turning off stays possible
+        for (auto w : {batteryPanel, dcPanel, static_cast<QWidget *>(profiles)})
+            w->setEnabled(edit);
         for (auto b : modes)
-            b->setEnabled(!test.running());
-        save->setEnabled(draft.valid());
-        remove->setEnabled(profiles->currentIndex() > 0);
+            b->setEnabled(edit && !test.running());
+        save->setEnabled(edit && draft.valid());
+        remove->setEnabled(edit && profiles->currentIndex() > 0);
         reload->setEnabled(free() && !test.running());
         reset->setEnabled(!confirming && !loading && !test.running());
         if (where) // changing it would leave a running output behind
@@ -122,7 +130,7 @@ class Program : public QWidget {
         live->setText(closed ? (offline ? "Lab disconnected" : "Disconnected")
                       : view ? view->describe()
                              : "Connecting…");
-        live->setStyleSheet(hot || (linked() && !view->error().isEmpty()) ? "color:#b93a2b;" : "");
+        live->setStyleSheet(hot || (linked() && !view->error().isEmpty()) ? Theme::css("color:#b93a2b;") : "");
         if (linked() && measures())
             meter->show(reading.pack / 1000., reading.current / 1000.);
         else
@@ -146,11 +154,8 @@ class Program : public QWidget {
         modes[3]->setText("DC Power\n" + (savedDC.valid() ? Plan::volts(savedDC.target) + "    ·    " +
                                                                 Plan::amps(savedDC.current)
                                                           : "No reading"));
-        if (draft.dc() && draft.valid())
-            pack->setText(QString("%1 output   ·   %2 limit   ·   %3 W maximum")
-                              .arg(Plan::volts(draft.target), Plan::amps(draft.current),
-                                   QString::number(draft.target * draft.current / 1e6, 'f', 2)));
-        else if (draft.valid() && draft.peak())
+        pack->setVisible(!draft.dc() || !draft.valid());
+        if (draft.valid() && draft.peak())
             pack->setText(QString("Ends when the voltage drops by %1 mV per cell   ·   %2")
                               .arg(draft.target)
                               .arg(Plan::amps(draft.current)));
@@ -163,7 +168,8 @@ class Program : public QWidget {
     }
     void message(QString why, bool warning = false) {
         note->setText(why);
-        note->setStyleSheet(warning ? "color:#a8491a;" : "color:#436762;");
+        warned = warning;
+        note->setStyleSheet(Theme::css(warning ? "color:#a8491a;" : "color:#436762;"));
     }
     void populate(Plan p) {
         if (!p.dc())
@@ -171,6 +177,7 @@ class Program : public QWidget {
         draft = p;
         batteryPanel->setVisible(!p.dc());
         dcPanel->setVisible(p.dc());
+        arrange();
         if (p.dc()) {
             const QSignalBlocker v(dcVoltage), a(dcCurrent);
             dcVoltage->setValue(p.target / 1000.);
@@ -220,6 +227,37 @@ class Program : public QWidget {
         if (tester)
             for (auto b : modes)
                 b->setChecked(false);
+        arrange();
+    }
+    // DC Power shows the readings right below the values they belong to, with all buttons in one row.
+    // The other pages have them in a card of their own.
+    void arrange() {
+        const bool dc = draft.dc() && !testCard->isVisibleTo(this);
+        if (joined == dc)
+            return;
+        joined = dc;
+        auto cardBox = static_cast<QVBoxLayout *>(outputCard->layout());
+        for (QLayout *l : std::initializer_list<QLayout *>{dcOutput, dcSmall, dcLine, actions, cardBox, cardLine, cardNow, cardSmall})
+            for (QWidget *w : std::initializer_list<QWidget *>{meter, off, measured, countText, live, connection})
+                l->removeWidget(w);
+        if (dc) {
+            dcOutput->insertWidget(0, meter);
+            actions->addWidget(off);
+        } else {
+            cardNow->addWidget(meter, 1);
+            cardNow->addWidget(off);
+        }
+        meter->setLarge(dc);
+        off->setFixedHeight(dc ? start->sizeHint().height() : meter->minimumHeight());
+        off->setMinimumWidth(dc ? 0 : 130);
+        (dc ? dcSmall : cardSmall)->addWidget(measured);
+        (dc ? dcSmall : cardSmall)->addWidget(countText, 1);
+        if (dc)
+            dcLine->addWidget(live, 1);
+        else
+            cardBox->insertWidget(1, live);
+        (dc ? dcLine : cardLine)->addWidget(connection);
+        outputCard->setVisible(!dc);
     }
     // Fill the choices that depend on the battery type
     void testChoices() {
@@ -264,8 +302,8 @@ class Program : public QWidget {
     void showTest() {
         const bool on = test.running();
         testMode->setText(on ? "Battery test\nRunning" : "Battery test\nMeasure the capacity");
-        testMode->setEnabled(!on);
-        testFields->setEnabled(!on);
+        testMode->setEnabled(!on && !loading && !confirming);
+        testFields->setEnabled(!on && !loading && !confirming);
         testStart->setEnabled(!on && canStart(true));
         const bool idle = test.step() == BatteryTest::Idle;
         testIntro->setVisible(idle);
@@ -492,12 +530,12 @@ class Program : public QWidget {
     }
     void layoutUi() {
         setWindowTitle("Q6 Control  /  Programs");
-        setStyleSheet(R"(
+        const QString sheet = R"(
         QWidget {background:#f1f5f4;color:#193638;font:14px "Roboto";}
         #fields {background:white;}
         QDoubleSpinBox {font-size:23px;font-weight:600;background:white;border:1px solid #c8d8d5;padding:12px;border-radius:8px;}
         QDoubleSpinBox:focus {border:1px solid #148776;}
-        QPushButton#adjust {font-size:23px;padding:4px;color:#087667;}
+        QPushButton#adjust {font-size:23px;padding:4px;color:#148776;}
         QPushButton#adjust:pressed {background:#d9f5e9;}
         #head {background:#122e31;border-radius:12px;}
         QLabel {background:transparent;}
@@ -514,14 +552,14 @@ class Program : public QWidget {
         QPushButton#mode {text-align:left;padding:16px;font-size:16px;min-width:172px;}
         QPushButton#mode:checked {background:#d9f5e9;border:2px solid #148776;color:#005947;padding:15px;}
         QPushButton#primary:enabled {background:#087667;color:white;}
-        QPushButton#reset, QPushButton#where {color:#b6eddd;background:#244347;border:1px solid #496566;padding:7px 12px;}
+        QPushButton#reset, QPushButton#where, QPushButton#look {color:#b6eddd;background:#244347;border:1px solid #496566;padding:7px 12px;}
         QPushButton:disabled,QComboBox:disabled {background:#e8eded;color:#829191;}
-        QMessageBox,QInputDialog,QLineEdit {background:white;color:#193638;}
+        QDialog,QLineEdit {background:white;color:#193638;}
         QLineEdit#field,QSpinBox#field {border:1px solid #c8d8d5;border-radius:8px;padding:10px 12px;font-weight:500;background:white;}
         QLineEdit#field:disabled,QSpinBox#field:disabled {background:#e8eded;color:#829191;}
         QPushButton#channel {padding:7px 11px;color:#829191;}
         QPushButton#channel:checked {color:#193638;border:1px solid #6f8f8a;background:#f3f8f6;}
-        )");
+        )";
         auto text = [](QString s, QString role = "") {
             auto l = new QLabel(s);
             l->setObjectName(role);
@@ -555,9 +593,19 @@ class Program : public QWidget {
         bar->addWidget(route = text("", "tag"));
         bar->addSpacing(12);
         if (!offline) {
+            bar->addWidget(all = btn("Overview", "look"));
+            all->setToolTip("Close this window and show live readings and cell voltages");
+            all->hide();
+            connect(all, &QPushButton::clicked, this, [this] {
+                toOverview = true;
+                close();
+            });
             bar->addWidget(where = btn("Connection…", "where"));
             where->setToolTip("USB cable or Wi-Fi bridge");
         }
+        auto look = btn("", "look");
+        bar->addWidget(look);
+        connect(look, &QPushButton::clicked, this, [] { Theme::toggle(); });
         bar->addWidget(reset = btn(offline ? "Reset lab" : "Reconnect", "reset"));
         root->addWidget(h);
         auto body = new QHBoxLayout;
@@ -569,7 +617,7 @@ class Program : public QWidget {
         auto main = new QVBoxLayout(column);
         main->setContentsMargins(0, 0, 0, 0);
         main->setSpacing(15);
-        editor = new QWidget;
+        auto editor = new QWidget;
         main->addWidget(editor);
         auto row = new QHBoxLayout(editor);
         row->setContentsMargins(0, 0, 0, 0);
@@ -638,7 +686,7 @@ class Program : public QWidget {
             w->setAlignment(Qt::AlignCenter);
             w->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
             w->setAccessibleName(label);
-            dg->addWidget(text(label, "caption"), 0, col);
+            dg->addWidget(text(QString("%1    %2 – %3 %4").arg(label).arg(minimum, 0, 'f', 1).arg(maximum, 0, 'f', 1).arg(unit), "caption"), 0, col);
             auto controls = new QHBoxLayout;
             controls->setSpacing(5);
             auto adjust = [&](QString symbol, int delta) {
@@ -654,14 +702,10 @@ class Program : public QWidget {
             controls->addWidget(w, 1);
             adjust("+", 1);
             dg->addLayout(controls, 1, col);
-            dg->addWidget(
-                text(QString("%1 – %2 %3").arg(minimum, 0, 'f', 1).arg(maximum, 0, 'f', 1).arg(unit),
-                     "caption"),
-                2, col);
             dg->setColumnStretch(col, 1);
             return w;
         };
-        dcVoltage = supplyField(0, "OUTPUT VOLTAGE", "V", 2., 30.);
+        dcVoltage = supplyField(0, "SET VOLTAGE", "V", 2., 30.);
         dcCurrent = supplyField(1, "CURRENT LIMIT", "A", .2, 5.);
         for (auto w : {dcVoltage, dcCurrent})
             connect(w, &QDoubleSpinBox::valueChanged, this, [this] {
@@ -677,14 +721,18 @@ class Program : public QWidget {
                 connect(line, &QLineEdit::returnPressed, this,
                         [this] { QTimer::singleShot(0, this, [this] { set(); }); });
         right->addWidget(dcPanel);
+        right->addLayout(dcOutput = new QVBoxLayout);
+        dcOutput->setSpacing(13);
+        dcOutput->addLayout(dcSmall = new QHBoxLayout);
+        dcOutput->addLayout(dcLine = new QHBoxLayout);
         right->addWidget(pack = text("", "summary"));
-        right->addStretch();
-        auto actions = new QHBoxLayout;
+        actions = new QHBoxLayout;
         actions->addWidget(save = btn("Save preset…"));
         actions->addStretch();
         actions->addWidget(apply = btn("Set", "primary"));
         actions->addWidget(start = btn("Start…", "primary"));
         right->addLayout(actions);
+        right->addStretch();
         auto tests = card(row, 1);
         testCard = tests->parentWidget();
         testCard->hide();
@@ -752,7 +800,6 @@ class Program : public QWidget {
         tests->addWidget(testView = new TestView);
         tests->addWidget(testNotes = text(""));
         testNotes->setWordWrap(true);
-        testNotes->setStyleSheet("color:#a8491a;font-weight:600;");
         tests->addStretch();
         connect(testStart, &QPushButton::clicked, this, [this] { beginTest(); });
         connect(testFolder, &QPushButton::clicked, this, [this] {
@@ -762,21 +809,20 @@ class Program : public QWidget {
         auto foot = new QHBoxLayout;
         main->addLayout(foot);
         auto bottom = card(foot, 1);
-        auto line = new QHBoxLayout;
+        outputCard = bottom->parentWidget();
+        auto line = cardLine = new QHBoxLayout;
         line->addWidget(state = text("", "caption"));
         line->addStretch();
         line->addWidget(connection = text("", "caption"));
         bottom->addLayout(line);
         bottom->addWidget(live = text("", "summary"));
-        auto now = new QHBoxLayout;
+        auto now = cardNow = new QHBoxLayout;
         now->setSpacing(12);
         now->addWidget(meter = new Meter, 1);
         now->addWidget(off = btn("Turn off", "off"));
-        off->setMinimumWidth(130);
-        off->setFixedHeight(meter->minimumHeight());
         off->setToolTip("Switches the output off or stops the running task");
         bottom->addLayout(now);
-        auto small = new QHBoxLayout;
+        auto small = cardSmall = new QHBoxLayout;
         small->addWidget(measured = text(""));
         small->addWidget(countText = text(""), 1);
         countText->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
@@ -881,6 +927,13 @@ class Program : public QWidget {
             request({Act::Off, {}});
         });
         profileNames();
+        Theme::follow(this, [this, look, sheet] {
+            setStyleSheet(Theme::css(sheet));
+            look->setText(Theme::other());
+            testNotes->setStyleSheet(Theme::css("color:#a8491a;font-weight:600;"));
+            message(note->text(), warned);
+            refresh();
+        });
     }
     void stopLab() {
         if (lab.state() != QProcess::NotRunning) {
@@ -895,7 +948,7 @@ class Program : public QWidget {
         input.clear();
     }
     void clear() {
-        busy = loading = confirming = filed = reread = leaving = false;
+        busy = loading = confirming = filed = reread = leaving = toOverview = false;
         order.reset();
         queued.reset();
         view.reset();
@@ -1294,6 +1347,19 @@ class Program : public QWidget {
     }
     // The charger keeps going when this window closes, so ask first.
     void closeEvent(QCloseEvent *event) override {
+        askToClose(event);
+        if (!event->isAccepted())
+            toOverview &= leaving; // it closes as soon as the output is off
+        else if (toOverview) {     // both windows need the connection for themselves
+            toOverview = false;
+            poll.stop();
+            timeout.stop();
+            usb.close();
+            closed = true;
+            overview();
+        }
+    }
+    void askToClose(QCloseEvent *event) {
         if (test.running() && !confirming && linked() && !view->active()) { // resting, nothing is on
             confirming = true;
             const bool stay = QMessageBox::question(this, "Battery test", "The battery test is not finished. Close anyway?",
@@ -1468,6 +1534,10 @@ class Program : public QWidget {
     }
 
   public:
+    void offerOverview(std::function<void()> show) {
+        overview = show;
+        all->show();
+    }
     Program(bool inLab, bool automatic, QString model = "Q6nanoB", int simulated = 0)
         : offline(inLab), testing(automatic), model(model), simulated(simulated) {
         if (testing && (!offline || !scratch.isValid()))
@@ -1478,6 +1548,7 @@ class Program : public QWidget {
             settings = std::make_unique<QSettings>(QSettings::IniFormat, QSettings::UserScope, "Q6Control",
                                                    offline ? "LabPresets" : "DevicePresets");
         layoutUi();
+        populate({0, 1, 0, 0, 0}); // the output card is part of the usual height
         resize(1290, sizeHint().height());
         populate({0, 1, 0, 0, 0});
         poll.setSingleShot(true);

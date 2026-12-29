@@ -1,5 +1,6 @@
 #pragma once
 #include "battery_test.h"
+#include "theme.h"
 #include <QtWidgets>
 
 namespace q6 {
@@ -10,13 +11,13 @@ class Meter : public QWidget {
         return QString::number(v, 'f', i == 0 && qAbs(v) >= 9.9995 ? 2 : 3).replace('-', "\u2212");
     }
     void paintEvent(QPaintEvent *) override {
-        static const char *names[] = {"VOLTAGE", "CURRENT"}, *units[] = {"V", "A"}, *inks[] = {"#8cbcff", "#ff9a90"};
+        static const char *names[] = {"MEASURED VOLTAGE", "MEASURED CURRENT"}, *units[] = {"V", "A"}, *inks[] = {"#8cbcff", "#ff9a90"};
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
         p.setPen(Qt::NoPen);
-        p.setBrush(QColor("#122e31"));
+        p.setBrush(Theme::color("#122e31"));
         p.drawRoundedRect(rect(), 10, 10);
-        p.setPen(QColor("#2b4a4d"));
+        p.setPen(Theme::color("#2b4a4d"));
         p.drawLine(width() / 2, 14, width() / 2, height() - 14);
         QFont small = font(), big = font();
         small.setPixelSize(12);
@@ -25,23 +26,27 @@ class Meter : public QWidget {
         for (int i = 0; i < 2; i++) {
             const QRect box(i * width() / 2 + 16, 9, width() / 2 - 32, height() - 18);
             p.setFont(small);
-            p.setPen(QColor("#9dbdb8"));
+            p.setPen(Theme::color("#9dbdb8"));
             p.drawText(box, Qt::AlignLeft | Qt::AlignTop, names[i]);
-            p.setPen(QColor(values[i] ? inks[i] : "#5d7c7d"));
-            big.setPixelSize(26);
+            p.setPen(Theme::color(values[i] ? inks[i] : "#5d7c7d"));
+            big.setPixelSize(height() > 100 ? 32 : 26);
             p.setFont(big);
             const int unit = p.fontMetrics().horizontalAdvance("V"), base = box.bottom() - 3;
             p.drawText(box.right() - unit, base, units[i]);
-            big.setPixelSize(54);
-            p.setFont(big);
             const QString shown = values[i] ? digits(i, *values[i]) : QString("\u2013 \u2013 \u2013");
+            for (int size = height() > 100 ? 76 : 54; size > 20; size -= 2) { // smaller only if it does not fit
+                big.setPixelSize(size);
+                if (QFontMetrics(big).horizontalAdvance(shown) <= box.width() - unit - 9)
+                    break;
+            }
+            p.setFont(big);
             p.drawText(box.right() - unit - 9 - p.fontMetrics().horizontalAdvance(shown), base, shown);
         }
     }
 
   public:
     Meter() {
-        setMinimumSize(460, 88);
+        setLarge(false);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         setAccessibleName("Output voltage and current");
         setStyleSheet("background:transparent;");
@@ -54,6 +59,7 @@ class Meter : public QWidget {
         setAccessibleDescription(volts && amps ? digits(0, *volts) + " V, " + digits(1, *amps) + " A" : "No reading");
         update();
     }
+    void setLarge(bool on) { setMinimumSize(460, on ? 124 : 88); }
     QSize sizeHint() const override { return minimumSize(); }
 };
 
@@ -65,7 +71,7 @@ class TestView : public QWidget {
 
     static QString amount(double mAh) { return QString::number(mAh, 'f', mAh < 100 ? 1 : 0); }
     static QColor ink(double percent) {
-        return QColor(percent >= 80 ? "#08765a" : percent >= 60 ? "#a86a00" : "#b93a2b");
+        return Theme::color(percent >= 80 ? "#08765a" : percent >= 60 ? "#a86a00" : "#b93a2b");
     }
     int steps() const { return test.setup.refill.mode < 0 ? 4 : 5; }
     QString name(int i) const {
@@ -110,7 +116,7 @@ class TestView : public QWidget {
         p.drawText(box, align | Qt::TextDontClip, s);
     }
     void paintSteps(QPainter &p) const {
-        const QColor green("#148776"), quiet("#c8d8d5"), dark("#193638"), muted("#627877"), red("#b93a2b");
+        const QColor green(Theme::color("#148776")), quiet(Theme::color("#c8d8d5")), dark(Theme::color("#193638")), muted(Theme::color("#627877")), red(Theme::color("#b93a2b"));
         const int n = steps(), here = current();
         const bool failed = test.step() == BatteryTest::Failed;
         const double wide = double(width()) / n;
@@ -123,10 +129,10 @@ class TestView : public QWidget {
             const bool done = i < here, now = i == here;
             const QColor colour = now && failed ? red : done || now ? green : quiet;
             p.setPen(QPen(colour, 2));
-            p.setBrush(done || (now && failed) ? colour : QColor(Qt::white));
+            p.setBrush(done || (now && failed) ? colour : Theme::color("white"));
             p.drawEllipse(c, 11, 11);
             p.setBrush(Qt::NoBrush);
-            p.setPen(QPen(Qt::white, 2.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.setPen(QPen(Theme::color("white"), 2.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
             if (done)
                 p.drawPolyline(QPolygonF{c + QPointF(-5, 0), c + QPointF(-1.5, 4), c + QPointF(5, -4)});
             else if (now && failed) {
@@ -148,10 +154,10 @@ class TestView : public QWidget {
         }
     }
     void paintResult(QPainter &p) const {
-        const QColor dark("#193638"), muted("#627877");
+        const QColor dark(Theme::color("#193638")), muted(Theme::color("#627877"));
         const bool known = test.measured(), under = test.step() == BatteryTest::Discharge;
         const double share = test.percent();
-        const QColor colour = known ? ink(share) : under ? QColor("#148776") : QColor("#829191");
+        const QColor colour = known ? ink(share) : under ? Theme::color("#148776") : Theme::color("#829191");
         const double left = 128, right = width();
         put(p, QRectF(0, resultTop - 4, left, 50), Qt::AlignLeft | Qt::AlignVCenter, 40, colour,
             known || under ? QString("%1 %").arg(share, 0, 'f', 0) : "\u2013 %", true);
@@ -170,12 +176,12 @@ class TestView : public QWidget {
         round.addRoundedRect(bar, 6, 6);
         p.save();
         p.setClipPath(round);
-        p.fillRect(QRectF(x(0), bar.top(), x(60) - x(0), bar.height()), QColor("#f6dcd8"));
-        p.fillRect(QRectF(x(60), bar.top(), x(80) - x(60), bar.height()), QColor("#f8e8c8"));
-        p.fillRect(QRectF(x(80), bar.top(), x(100) - x(80), bar.height()), QColor("#d3ede2"));
+        p.fillRect(QRectF(x(0), bar.top(), x(60) - x(0), bar.height()), Theme::color("#f6dcd8"));
+        p.fillRect(QRectF(x(60), bar.top(), x(80) - x(60), bar.height()), Theme::color("#f8e8c8"));
+        p.fillRect(QRectF(x(80), bar.top(), x(100) - x(80), bar.height()), Theme::color("#d3ede2"));
         if (known || under)
             p.fillRect(QRectF(bar.left(), bar.top(), x(qMin(share, 100.)) - bar.left(), bar.height()), colour);
-        p.setPen(QPen(Qt::white, 2));
+        p.setPen(QPen(Theme::color("white"), 2));
         for (int v : {60, 80})
             p.drawLine(QPointF(x(v), bar.top()), QPointF(x(v), bar.bottom()));
         p.restore();
@@ -197,14 +203,14 @@ class TestView : public QWidget {
         const double wide = (width() - 2 * 8) / 3.;
         for (int i = 0; i < 3; i++) {
             const QRectF box(i * (wide + 8) + .5, tilesTop + .5, wide - 1, 65);
-            p.setPen(QColor("#dce5e4"));
-            p.setBrush(QColor("#f3f8f6"));
+            p.setPen(Theme::color("#dce5e4"));
+            p.setBrush(Theme::color("#f3f8f6"));
             p.drawRoundedRect(box, 8, 8);
             const QRectF in = box.adjusted(11, 7, -6, -6);
             const bool empty = all[i].value == "\u2013";
-            put(p, in, Qt::AlignLeft | Qt::AlignTop, 11, QColor("#527370"), all[i].name, true);
-            put(p, in.translated(0, 1), Qt::AlignLeft | Qt::AlignVCenter, 19, QColor(empty ? "#829191" : "#193638"), all[i].value, true);
-            put(p, in, Qt::AlignLeft | Qt::AlignBottom, 12, QColor("#627877"), all[i].more);
+            put(p, in, Qt::AlignLeft | Qt::AlignTop, 11, Theme::color("#527370"), all[i].name, true);
+            put(p, in.translated(0, 1), Qt::AlignLeft | Qt::AlignVCenter, 19, Theme::color(empty ? "#829191" : "#193638"), all[i].value, true);
+            put(p, in, Qt::AlignLeft | Qt::AlignBottom, 12, Theme::color("#627877"), all[i].more);
         }
     }
 

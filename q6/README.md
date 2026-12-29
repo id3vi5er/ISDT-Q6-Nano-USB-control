@@ -13,7 +13,7 @@ For an offline tour run `./Q6-Control --demo`. The demo never opens USB. [View t
 
 ## Control over USB
 
-With the [modified firmware](extension/README.md#upload) installed, choose **Control** in the dashboard or run `./Q6-Control --program`. Set DC voltage and current, turn the output on and off, and start or stop battery programs without touching the charger. The dashboard disconnects while that window is open, since only one can use the connection. **Program lab** (`--lab`) is the same window on an emulated charger. See [how to use it](extension/README.md#use) and the [DC Power preview](../q6-dc-preview.png).
+With the [modified firmware](extension/README.md#upload) installed, choose **Control** in the dashboard or run `./Q6-Control --program`. Set DC voltage and current, turn the output on and off, and start or stop battery programs without touching the charger. **Overview** in that window leads back to the dashboard. The dashboard disconnects while the control window is open, since only one can use the connection. **Program lab** (`--lab`) is the same window on an emulated charger. See [how to use it](extension/README.md#use) and the [DC Power preview](../q6-dc-preview.png).
 
 ## What the stock firmware controls do
 

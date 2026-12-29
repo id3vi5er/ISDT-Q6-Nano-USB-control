@@ -4,7 +4,7 @@ Control an ISDT Q6 Nano charger from a Linux or Windows PC, over USB or Wi-Fi: s
 
 It consists of a small patch for the charger's firmware, a desktop app, a firmware uploader and an optional Wi-Fi bridge that also brings the charger into Home Assistant.
 
-![DC Power control](q6-dc-preview.png)
+![DC Power control in dark mode, emulated charger](q6-dc-preview.png)
 
 > [!WARNING]
 > This is unofficial and not affiliated with ISDT. **Use it at your own risk.** Flashing modified firmware can leave the charger unusable, and lithium batteries can catch fire. Stay with the charger while it runs. If USB is unplugged, the Wi-Fi fails or the app crashes, **the output stays on**.
@@ -57,6 +57,7 @@ On Windows follow [WINDOWS.md](WINDOWS.md) instead.
 - **Battery types**: LiHV, LiPo, Li-ion, LiFe, lead-acid, NiMH/Cd and ULiHV. Li-ion above 4.10 V, NiMH/Cd charging and ULiHV need a package built from this source. With an older one, choose LiPo to charge 4.20 V Li-ion cells.
 - **Battery test**: charges, discharges and charges again, then rates the battery by its measured capacity. Not tried with a real battery yet.
 - **History**: voltage, current, power and temperature over one minute up to 24 hours, with charge (mAh) and energy (Wh) of the last task.
+- **Light and dark mode**: follows the system, a button in either window changes it.
 - **Live readings**: output voltage and current, input voltage, cell voltages, a graph and CSV export. The dashboard also works with the stock firmware.
 - **Wi-Fi**: an ESP32-S3 on the charger's USB port connects it to Q6 Control and Home Assistant at the same time. See [Wi-Fi bridge](bridge/README.md).
 - **Program lab**: try everything on an emulated charger, without USB. Needs the firmware files from step 4 and `pip install unicorn==2.1.2`.
