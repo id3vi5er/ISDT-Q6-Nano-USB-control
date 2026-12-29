@@ -36,6 +36,7 @@ Run `./Q6-Control` and choose **Control**, or run `./Q6-Control --program`. **Pr
 - **Charge, Discharge, Storage**: choose type, cells, target and current. **Set** stores them without starting. **Start** asks for confirmation, then starts.
 - **Turn off** / **Stop** works at any time, also for tasks started on the charger. The charger's own keys keep working.
 - The bottom panel shows measured output voltage and current and the input voltage, about twice a second. On a Q6nano it also shows the temperature inside the charger.
+- **History** on the right plots voltage, current or temperature over the last minute up to the last 8 hours, in every mode. Shaded areas mark a running task. Point at the line for exact values. The readings are kept only while the window is open.
 - Closing the window while the output is on asks whether to turn it off. If USB is unplugged or the app crashes, the output **stays on**. The firmware has no USB watchdog.
 
 DC Power needs the balance lead unplugged. The app warns if it already measures 1 V or more at the output.
