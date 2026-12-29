@@ -18,12 +18,12 @@ With the [modified firmware](extension/README.md#upload) installed, choose **Con
 ## What the stock firmware controls do
 
 - The dashboard samples output voltage, signed current, input voltage and elapsed task time once a second. Power is the magnitude of voltage times current. Switch the graph between voltage and current to see the last two minutes.
-- **Read cells** refreshes the six balance channels. The charger may beep. The time below the bars shows when the snapshot was taken. The spread uses only nonzero channels.
+- **Read cells** refreshes the six balance channels. The time below the bars shows when the snapshot was taken. The spread uses only nonzero channels.
 - **Pause** suspends polling. **Disconnect** closes USB. Neither stops a task on the charger.
 - **Export CSV** saves up to 86,400 recent samples with UTC timestamps. Only snapshot rows include cell readings. Export before reconnecting or exiting to keep the data.
 - **Rename** and **Restart** both trigger a reboot. End any task on the charger and remove the battery, balance cable and load before confirming. The app checks fresh readings for signs of a connected battery or active output. Zero readings alone cannot establish that the charger is idle. If an acknowledgement is missing, verify the result on the device before retrying. Reconnect after it boots. A name change leaves the USB model ID unchanged.
 
-On a Q6nano the dashboard shows output and input voltage. That model has no silent query for the current, so current and cells come with **Read cells**. There is no task time, and **Rename** and **Restart** are off.
+On a Q6nano the dashboard shows output and input voltage. Current and cells share one query on that model, `E4`. The dashboard sends it every five seconds and keeps showing the last current in between. According to the firmware, `E4` also cuts off a tone that is playing, so an alarm may sound shorter than usual. There is no task time, and **Rename** and **Restart** are off.
 
 **The dashboard itself cannot select chemistry, set current or start and stop tasks.** Use the Control window or the charger's keys. No ordinary charging controls were identified in the stock firmware's USB dispatcher. The apparent mode and setpoint handler at `0x1D88E` feeds the factory aging test at `0x209AC`. The app excludes factory tests, calibration and firmware updates.
 
@@ -54,7 +54,7 @@ The SmartLink writer and reader are at `0x1BD5E` and `0x1BDC2`. Each 64-byte HID
 | E0 | E1 | `0x1E130` | Model and firmware |
 | DE 00 / DE 01 | DF 00 / DF 01 | `0x1D87E`, `0x26E94` | Task and output readings |
 | 06 00 | 07 | `0x1D798` | Input voltage in mV at offset 6. Silent. Any other second byte starts the factory test |
-| E4 | E5 | `0x1E1FA` | Manual balance and input snapshot. Beeps |
+| E4 | E5 | `0x1E1FA` | Balance and input snapshot. Requests a silent tone, which stops any other |
 | FE | FF | `0x1E8AE` | Not used: also returns the input voltage, but switches to a factory mode |
 | C0 | C1 00 | `0x1E646`, `0x1FC8E` | Name with reserved prefixes filtered |
 | FC CA | FD | `0x1E7F2`, `0x1E81A` | Restart |

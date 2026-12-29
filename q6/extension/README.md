@@ -75,7 +75,7 @@ Packages of one model are refused by the other.
 
 The Q6nano image uses SRAM up to `0x2000946C`. The mailbox is in the same 1 KB, so that memory exists in any chip this firmware runs on.
 
-Action 4 exists only here, because the stock query for the current (`E4`) beeps. The reply has 14 bytes: `B7 51 36 02 04`, input voltage 5, output voltage 7, signed 32-bit current 9, signed temperature inside the charger in °C 13.
+Action 4 exists only here, because the stock query for the current (`E4`) has no direction and stops any tone that is playing. The reply has 14 bytes: `B7 51 36 02 04`, input voltage 5, output voltage 7, signed 32-bit current 9, signed temperature inside the charger in °C 13.
 
 ## How it works
 

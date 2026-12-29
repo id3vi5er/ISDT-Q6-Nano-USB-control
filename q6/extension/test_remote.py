@@ -39,7 +39,7 @@ def boot_and_messages(new):
         assert len(t) == 23 and t[:5] == b"\xb7Q6\x02" + bytes([0x40 + chem])
         assert unpack("<8H", t[7:]) == tuple(v for m in range(3) for v in (
             q.fn("get_target", 0, chem, m) & 0xffff, q.fn("get_current", 0, m))) + (24000, 5000)
-    if "meter" in q.t.data:  # the same values as the stock query E4, which beeps
+    if "meter" in q.t.data:  # the same values as the stock query E4, plus the temperature
         for i, v in ((0, 19000), (4, 15700), (12, 2150)): q.p(q.t.data["meter"] + i, v, "i")
         q.p(q.t.data["meter"] + 92, 41, "b")
         assert q.exchange(b"\xb6Q6\x02\x04" + bytes(9)) == b"\xb7Q6\x02\x04" + pack("<HHib", 19000, 15700, 2150, 41)

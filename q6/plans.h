@@ -62,7 +62,7 @@ inline Bytes programTable(int chemistry) {
     b[4] = char(0x40 + chemistry);
     return b;
 }
-// The Q6nano's stock query for the current beeps, so its patch has a silent one.
+// The Q6nano's stock query for the current has no direction and stops a playing tone. Its patch has a better one.
 inline void parseMeter(const Bytes &p, Reading &r) {
     require(p.size() == 14 && p.startsWith(hex("b751360204")), "Unexpected measurements.");
     r.input = word(p, 5);

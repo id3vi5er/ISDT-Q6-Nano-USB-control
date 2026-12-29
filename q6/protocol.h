@@ -80,7 +80,7 @@ inline Bytes request(Op op, const Bytes &name = {}) {
     case Op::Pack:
         return hex("de01");
     case Op::Input:
-        return hex("0600"); // Silent, unlike e4. A second byte other than 0 starts the factory test.
+        return hex("0600"); // A second byte other than 0 starts the factory test.
     case Op::Cells:
         return hex("e4");
     case Op::Rename:

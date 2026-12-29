@@ -73,6 +73,8 @@ class Plot : public QWidget {
             return;
         }
         QPainterPath path;
+        // The Q6nano gives its current only every few seconds. Do not take that for a gap.
+        const int gap = channel && samples.last().data.older ? 7500 : 3500;
         for (int i = qMax(0, int(samples.size()) - 260); i < samples.size(); i++) {
             const auto &s = samples[i];
             qint64 age = end - s.at.toMSecsSinceEpoch();
@@ -80,7 +82,7 @@ class Plot : public QWidget {
                 continue;
             QPointF pt(area.right() - age / 120000. * area.width(),
                        area.bottom() - (val(s.data) - lo) / (hi - lo) * area.height());
-            if (!path.elementCount() || samples[i - 1].at.msecsTo(s.at) > 3500)
+            if (!path.elementCount() || samples[i - 1].at.msecsTo(s.at) > gap)
                 path.moveTo(pt);
             else
                 path.lineTo(pt);
@@ -164,6 +166,8 @@ class Panel : public QWidget {
     bool demo = false, cli = false, linked = false, ready = false, busy = false, paused = false,
          confirming = false;
     int tick = 0;
+    static constexpr int cellEvery = 5; // seconds, Q6nano only
+    int cellWait = 0;                   // polls until that model's next cell reading
     quint64 generation = 0;
     Op waiting = Op::Link;
     enum class Mode { Monitor, Snapshot, Rename, Restart } mode = Mode::Monitor;
@@ -312,7 +316,7 @@ class Panel : public QWidget {
         top->addWidget(label("Cell snapshot", "section"));
         top->addStretch();
         top->addWidget(snapshot = button("Read cells", "action"));
-        snapshot->setToolTip("Read the six balance channels. The charger may beep.");
+        snapshot->setToolTip("Read the six balance channels now.");
         b->addLayout(top);
         for (int i = 0; i < 6; i++) {
             auto line = new QHBoxLayout;
@@ -330,7 +334,7 @@ class Panel : public QWidget {
             b->addLayout(line, 1);
         }
         b->addWidget(spread = label("Cell spread  —", "small"));
-        b->addWidget(snapshotAt = label("Manual reading • charger may beep", "muted"));
+        b->addWidget(snapshotAt = label("", "muted"));
         auto settings = new QHBoxLayout;
         body->addLayout(settings);
         auto controls = card(settings);
@@ -398,16 +402,16 @@ class Panel : public QWidget {
             cells[i]->setText("—");
             bars[i]->setValue(0);
         }
-        snapshotAt->setText("Manual reading • charger may beep");
+        snapshotAt->setText("No cell reading yet");
         spread->setText("Cell spread  —");
     }
     void record(bool snap, QDateTime now) {
         values[0]->setText(volts(reading.pack) + " V");
-        values[1]->setText(reading.hasCurrent ? volts(reading.current) + " A" : "—");
-        values[2]->setText(
-            reading.hasCurrent
-                ? QString::number(std::abs(reading.pack * double(reading.current)) / 1e6, 'f', 2) + " W"
-                : "—");
+        if (reading.hasCurrent) { // otherwise the last current stays until the next one arrives
+            values[1]->setText(volts(reading.current) + " A");
+            values[2]->setText(
+                QString::number(std::abs(reading.pack * double(reading.current)) / 1e6, 'f', 2) + " W");
+        }
         values[3]->setText(volts(reading.input) + " V");
         values[4]->setText(reading.older ? "—" : clockText(reading.elapsed));
         if (snap) {
@@ -492,6 +496,10 @@ class Panel : public QWidget {
             return;
         if (reading.older && m != Mode::Monitor && m != Mode::Snapshot)
             return; // read-only on this model
+        if (reading.older && (m == Mode::Snapshot || --cellWait <= 0)) {
+            m = Mode::Snapshot; // this reply holds the voltages as well
+            cellWait = cellEvery;
+        }
         busy = true;
         mode = m;
         const bool older = reading.older;
@@ -515,10 +523,12 @@ class Panel : public QWidget {
             case Op::Model:
                 ready = true;
                 busy = false;
+                cellWait = 2; // voltages first, then the cells
                 note->setText(demo ? "Simulated data only. USB is disabled."
                               : reading.older
-                                  ? "Q6nano: current and cells come with Read cells. Control needs the modified "
-                                    "firmware for this model."
+                                  ? QString("Q6nano: current and cells refresh every %1 seconds. Control needs the "
+                                            "modified firmware for this model.")
+                                        .arg(cellEvery)
                                    : "Set charging tasks on the charger. Pause stops polling only. Verify "
                                      "readings on the charger.");
                 if (!cli)
@@ -591,7 +601,7 @@ class Panel : public QWidget {
             return QMessageBox::warning(this, "Confirm device action",
                                         prompt + "\n\nStop any task on the charger and disconnect the "
                                                  "battery, balance cable and load first. Confirm only when "
-                                                 "the output is idle. The charger may beep during the check.",
+                                                 "the output is idle.",
                                         QMessageBox::Ok | QMessageBox::Cancel,
                                         QMessageBox::Cancel) == QMessageBox::Ok;
         };
