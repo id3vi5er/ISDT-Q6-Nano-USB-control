@@ -66,7 +66,7 @@ Try it without a charger: `./Q6-Control --lab-battery` opens the lab with a simu
 The first Q6 Nano reports the model `Q6nano`. Its processor is a GigaDevice GD32F103 in a 64-pin package, as marked on the chip of one charger. It is STM32F103-compatible. ISDT compiled both firmware images from the same source code. The routines the patch needs are instruction for instruction the same in both, only placed elsewhere. So `remote.c` is shared, and `targets.py` holds the addresses for each model.
 
 > [!WARNING]
-> **Little tested on a real Q6nano.** It runs on one charger (hardware 1.0.0.1, bootloader 1.1.0.0, firmware 1.1.0.12). Done there: uploading the stock package, the rescue key alone and the full patch, entering the update mode with the rescue key, reading values, and switching the empty DC output to 5 V and off again. Not done: an upload after entering with the rescue key, any load, live changes, charging, discharging. If a patched image crashes before it checks the rescue key, SWD is needed. There is no ready-made package.
+> **Little tested on a real Q6nano.** It runs on one charger (hardware 1.0.0.1, bootloader 1.1.0.0, firmware 1.1.0.12). Done there: uploading the stock package, the rescue key alone and the full patch, entering the update mode with the rescue key, uploading from there, reading values, and switching the empty DC output to 5 V and off again. Not done: any load, live changes, charging, discharging. If a patched image crashes before it checks the rescue key, SWD is needed. There is no ready-made package.
 
 1. Download [ISDT's firmware](https://www.isdt.co/down/firmwares/q6_nano/Firmware.fwd) and save it as `firmware/Q6nano-v1.1.0.12.fwd`.
 2. Build and test it.
@@ -81,7 +81,7 @@ Packages of one model are refused by the other.
 
 ### Rescue key
 
-Hold **both keys** while plugging in, and the charger enters its update mode and shows "Updating..." instead of starting. From there `flash-firmware.py flash` should be able to write the stock package, even if the rest of the firmware no longer works. An upload that starts from this state has not been tried on a charger yet, all uploads so far started from running firmware. Unplug it and plug it in again without the keys to leave.
+Hold **both keys** while plugging in, and the charger enters its update mode and shows "Updating..." instead of starting. From there `flash-firmware.py flash` writes a package, even if the rest of the firmware no longer works. This was done once on a charger, with a patched package and USB power alone. The bootloader answers the update command `F0 AC` in this state too, so nothing else is needed. Unplug it and plug it in again without the keys to leave.
 
 Only the patched Q6nano image has this. ISDT documents no such key, and holding the keys did nothing with the stock firmware of one charger. The check runs right after the ports are set up, before the display, USB, the power stage and any code of the USB control. It uses the stock routines, including the one behind the update command `F0 AC`. Both keys must read as pressed 65,535 times in a row, some tens of milliseconds. It changes 36 bytes in all: the call at `0x0801C180`, and 34 bytes of code at `0x0803CD10` in unused filler.
 
@@ -159,7 +159,7 @@ Packages built before December 29, 2026, also the released Q6nanoB one, handle t
 - Refused or turned off from the PC, it opens a menu that was never built. The emulator crashes there.
 - The battery test with a single lithium cell and no balance lead runs into this in its second step.
 
-Answer the question with the charger's keys, or plug in the balance lead, then it does not ask. The corrected patch closes the question itself, as the keys do. `test_remote.py` covers it. The correction has not been on a charger.
+Answer the question with the charger's keys, or plug in the balance lead, then it does not ask. The corrected patch closes the question itself, as the keys do. `test_remote.py` covers it. One Q6nano runs the earlier package with only this correction added. The question itself has not been tried there yet.
 
 ### Safety checks
 
