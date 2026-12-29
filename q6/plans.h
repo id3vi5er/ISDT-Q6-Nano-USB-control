@@ -49,7 +49,7 @@ struct Plan {
 };
 
 // Requests to the USB extension, version 2. See extension/README.md.
-enum class Act { Status, Set, Confirm, Off };
+enum class Act { Status, Set, Confirm, Off, Meter }; // Meter: Q6nano only
 inline Bytes command(Act act, int seq = 0, const Plan &p = {0, 0}, bool on = false) {
     Bytes b = hex("b6513602");
     for (int v : {int(act), seq, p.mode, p.chemistry, p.cells, int(on), p.current & 255, p.current >> 8,
@@ -61,6 +61,14 @@ inline Bytes programTable(int chemistry) {
     auto b = command(Act::Status);
     b[4] = char(0x40 + chemistry);
     return b;
+}
+// The Q6nano's stock query for the current beeps, so its patch has a silent one.
+inline void parseMeter(const Bytes &p, Reading &r) {
+    require(p.size() == 13 && p.startsWith(hex("b751360204")), "Unexpected measurements.");
+    r.input = word(p, 5);
+    r.pack = word(p, 7);
+    r.current = int(dword(p, 9));
+    r.hasCurrent = true;
 }
 
 struct Status {

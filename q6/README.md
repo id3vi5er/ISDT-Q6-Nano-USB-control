@@ -1,6 +1,6 @@
 # Q6 Control
 
-Native Linux desktop app for the ISDT Q6 Nano B running firmware 1.2.0.11. It connects directly to USB HID device `28e9:028a`. Close ISD Go and any other charger tools first. Use your normal desktop account.
+Native desktop app for the ISDT Q6 Nano B running firmware 1.2.0.11 and the first Q6 Nano (model `Q6nano`) running firmware 1.1.0.12. It connects directly to USB HID device `28e9:028a`. Close ISD Go and any other charger tools first. Use your normal desktop account.
 
 ```bash
 ./Q6-Control --check
@@ -22,6 +22,8 @@ With the [modified firmware](extension/README.md#upload) installed, choose **Con
 - **Pause** suspends polling. **Disconnect** closes USB. Neither stops a task on the charger.
 - **Export CSV** saves up to 86,400 recent samples with UTC timestamps. Only snapshot rows include cell readings. Export before reconnecting or exiting to keep the data.
 - **Rename** and **Restart** both trigger a reboot. End any task on the charger and remove the battery, balance cable and load before confirming. The app checks fresh readings for signs of a connected battery or active output. Zero readings alone cannot establish that the charger is idle. If an acknowledgement is missing, verify the result on the device before retrying. Reconnect after it boots. A name change leaves the USB model ID unchanged.
+
+On a Q6nano the dashboard shows output and input voltage. That model has no silent query for the current, so current and cells come with **Read cells**. There is no task time, and **Rename** and **Restart** are off.
 
 **The dashboard itself cannot select chemistry, set current or start and stop tasks.** Use the Control window or the charger's keys. No ordinary charging controls were identified in the stock firmware's USB dispatcher. The apparent mode and setpoint handler at `0x1D88E` feeds the factory aging test at `0x209AC`. The app excludes factory tests, calibration and firmware updates.
 
@@ -56,6 +58,8 @@ The SmartLink writer and reader are at `0x1BD5E` and `0x1BDC2`. Each 64-byte HID
 | FE | FF | `0x1E8AE` | Not used: also returns the input voltage, but switches to a factory mode |
 | C0 | C1 00 | `0x1E646`, `0x1FC8E` | Name with reserved prefixes filtered |
 | FC CA | FD | `0x1E7F2`, `0x1E81A` | Restart |
+
+The Q6nano answers `00` with `01 90 EE 01`. It ignores `DE`. Its reply to `06 00` also holds the output voltage at offset 8. Its reply to `E4` is 26 bytes: input voltage 2, current without direction 4, output voltage 8, cells from 14.
 
 To inspect the dispatch table, run
 

@@ -94,6 +94,24 @@ void testTransport() {
     exchange(hex("0105aa12010013"), hex("020aaa21040191ee01a7").leftJustified(64, 0));
     require(!panel.linked && !panel.restart->isEnabled(), "Bad checksum did not disconnect");
     unplug();
+    // The first Q6 Nano: only silent voltage queries, cells on request, never a write
+    attach();
+    exchange(hex("0105aa12010013"), frame(hex("0190ee01"), true));
+    exchange(hex("0105aa1201e0f3"),
+             frame(hex("e151366e616e6f000001000001010100000101000c51366e616e6f00000000"), true));
+    panel.poll.stop();
+    exchange(hex("0106aa120206001a"), frame(hex("0700000000009112a03c0000"), true));
+    require(panel.ready && !panel.busy && panel.reading.input == 4753 && panel.reading.pack == 15520 &&
+                panel.values[1]->text() == "—" && !panel.restart->isEnabled() && !panel.rename->isEnabled(),
+            "Q6nano monitor failed");
+    panel.begin(Panel::Mode::Restart);
+    require(!panel.busy && pair->silent(), "Q6nano restart was not blocked");
+    panel.begin(Panel::Mode::Snapshot);
+    exchange(hex("0105aa1201e4f7"), frame(hex("e506204e660800004c3d66080000640f690f5a0f620f00000000"), true));
+    require(!panel.busy && panel.reading.current == 2150 && panel.values[1]->text() == "2.150 A",
+            "Q6nano snapshot failed");
+    panel.stop("");
+    unplug();
     // A report nobody asked for ends the session
     session();
     int before = panel.usb.handled;

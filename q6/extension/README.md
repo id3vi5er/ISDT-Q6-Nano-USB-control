@@ -44,7 +44,43 @@ Without a balance lead the charger cannot balance, check or count the cells of a
 
 The app covers up to six cells and a subset of the menu, based on [ISDT's battery table](https://www.isdt.co/down/pdf/Q6nano_EN.pdf#page=5). It leaves out ULiHV, nickel charging, storage for nickel or lead-acid, and Destroy. Check settings against the battery label and stay with the charger.
 
+## Q6nano
+
+The first Q6 Nano reports the model `Q6nano`. Its processor is STM32F103-compatible, judging by the registers its firmware uses. ISDT compiled both firmware images from the same source code. The routines the patch needs are instruction for instruction the same in both, only placed elsewhere. So `remote.c` is shared, and `targets.py` holds the addresses for each model.
+
+> [!WARNING]
+> **This port has never run on a real charger.** It has only been tested in the emulator, against firmware 1.1.0.12. The bootloader and the power stage are not emulated. If the patched image does not start, USB recovery may be impossible and SWD is needed. There is no ready-made package for this reason.
+
+1. Download [ISDT's firmware](https://www.isdt.co/down/firmwares/q6_nano/Firmware.fwd) and save it as `firmware/Q6nano-v1.1.0.12.fwd`.
+2. Build and test it.
+
+   ```bash
+   python3 q6/extension/build.py Q6nano
+   python3 q6/extension/emulate.py Q6nano
+   ```
+3. Try it: `./Q6-Control --lab Q6nano`.
+
+Packages of one model are refused by the other.
+
+| | Q6nanoB | Q6nano |
+|---|---|---|
+| Firmware | 1.2.0.11 | 1.1.0.12 |
+| Processor | HC32F460, Cortex-M4 | STM32F103-compatible, Cortex-M3 |
+| Application region | `0x4000`-`0x78000` | `0x08004000`-`0x0803E800` |
+| Patch appended at | `0x42D00` | `0x0803CD80` |
+| Create the display task | `0x1A094` | `0x0801C234` |
+| Unknown USB command | `0x1DA7A` | `0x08020D7A` |
+| Read a key | `0x267B2` | `0x0802681C` |
+| Mailbox | `0x1FFFF000` | `0x20009780` |
+
+The Q6nano image uses SRAM up to `0x2000946C`. The mailbox is in the same 1 KB, so that memory exists in any chip this firmware runs on.
+
+Action 4 exists only here, because the stock query for the current (`E4`) beeps. The reply has 13 bytes: `B7 51 36 02 04`, input voltage 5, output voltage 7, signed 32-bit current 9.
+
 ## How it works
+
+Addresses in this section are those of the Q6nanoB.
+
 
 `build.py` changes three four-byte instructions in the stock image and appends the code from `remote.c` at `0x42D00`, inside the application region `0x4000`-`0x78000`.
 
@@ -84,6 +120,7 @@ Table reply, 23 bytes: action echoed at 4, saved chemistry 5, saved cells 6, the
 
 - `emulate.py` cold-boots the whole image and runs the charger's real display task and USB code. The power stage, clock and display bus are simulated. `--screens DIR` saves pictures of the display.
 - `test_remote.py` covers every value limit, DC on and off from all pages, live changes, battery starts with and without a balance lead, late and repeated requests, failed starts, stack use, and random key sessions that must match the stock image exactly.
+- Both take the model as an optional first argument, for example `emulate.py Q6nano`. Without it they use the Q6nanoB.
 - `./Q6-Control --lab-test` clicks through the real window against the emulated charger.
 
 Not covered: the real power stage and its reaction to live changes, the bootloader, real BattGo batteries and long-term behavior.
