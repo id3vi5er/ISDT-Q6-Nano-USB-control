@@ -246,7 +246,7 @@ class Charger:
 
 
 class NanoCharger(Charger):
-    """The first Q6 Nano: STM32F103-compatible, with USB buffers and an SPI display."""
+    """The first Q6 Nano: GD32F103, STM32F103-compatible, with USB buffers and an SPI display."""
     RETURN = 0x08040000
     CLOCK = 0x40021004
     LCD = dict(window=0x08020262, fill=0x080201ca, pixel=0x080204d8, data=0x0802019c, idle=(0x08020184, 0x08020196, 0x08020246))

@@ -46,7 +46,7 @@ The app covers up to six cells and a subset of the menu, based on [ISDT's batter
 
 ## Q6nano
 
-The first Q6 Nano reports the model `Q6nano`. Its processor is STM32F103-compatible, judging by the registers its firmware uses. ISDT compiled both firmware images from the same source code. The routines the patch needs are instruction for instruction the same in both, only placed elsewhere. So `remote.c` is shared, and `targets.py` holds the addresses for each model.
+The first Q6 Nano reports the model `Q6nano`. Its processor is a GigaDevice GD32F103 in a 64-pin package, as marked on the chip of one charger. It is STM32F103-compatible. ISDT compiled both firmware images from the same source code. The routines the patch needs are instruction for instruction the same in both, only placed elsewhere. So `remote.c` is shared, and `targets.py` holds the addresses for each model.
 
 > [!WARNING]
 > **This port has never run on a real charger.** It has only been tested in the emulator, against firmware 1.1.0.12. The bootloader and the power stage are not emulated. If the patched image does not start, USB recovery may be impossible and SWD is needed. There is no ready-made package for this reason.
@@ -65,7 +65,7 @@ Packages of one model are refused by the other.
 | | Q6nanoB | Q6nano |
 |---|---|---|
 | Firmware | 1.2.0.11 | 1.1.0.12 |
-| Processor | HC32F460, Cortex-M4 | STM32F103-compatible, Cortex-M3 |
+| Processor | HC32F460, Cortex-M4 | GD32F103 (STM32F103-compatible), Cortex-M3 |
 | Application region | `0x4000`-`0x78000` | `0x08004000`-`0x0803E800` |
 | Patch appended at | `0x42D00` | `0x0803CD80` |
 | Create the display task | `0x1A094` | `0x0801C234` |
@@ -76,6 +76,10 @@ Packages of one model are refused by the other.
 The Q6nano image uses SRAM up to `0x2000946C`. The mailbox is in the same 1 KB, so that memory exists in any chip this firmware runs on.
 
 Action 4 exists only here, because the stock query for the current (`E4`) has no direction and stops any tone that is playing. The reply has 14 bytes: `B7 51 36 02 04`, input voltage 5, output voltage 7, signed 32-bit current 9, signed temperature inside the charger in °C 13.
+
+If you need SWD on a Q6nano, the signals are on these pins of the processor: SWDIO 46, SWCLK 49, NRST 7. These follow from the 64-pin STM32F103 pinout. The board edge next to the processor has five unpopulated holes in the outline of a connector. They may be the SWD port, but nobody has measured them.
+
+Whether the chip is read-protected is unknown. Check that first and save the whole flash if it can be read. **Do not remove a read protection: that erases the chip.** ISDT's `.fwd` holds only the application. The bootloader at `0x08000000`-`0x08003FFF` and the data from `0x0803E800` on are not in it, so it cannot restore an erased chip on its own.
 
 ## How it works
 
