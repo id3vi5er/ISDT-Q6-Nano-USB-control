@@ -1,9 +1,10 @@
 """Tests the bridge's logic against the charger's real firmware in the emulator. Needs Unicorn, see rig.py."""
+from ctypes import c_uint32, c_void_p
 import json
 import re
 from struct import pack
 import sys
-from rig import Rig, stock, TARGETS, SILENT, REFUSED
+from rig import Rig, library, stock, TARGETS, SILENT, REFUSED
 
 STATUS, SET, CONFIRM, OFF, METER = range(5)
 
@@ -124,6 +125,24 @@ def test_silence():
     assert r.state["status"] == "Getrennt" and r.state["output_v"] is None
     r.dead = False
     assert r.attach()
+
+def test_patience():
+    """A charger that is plugged in but silent gets a new USB start, soon at first and then less often."""
+    lib = library()
+    lib.patience_new.restype = c_void_p
+    lib.patience_unanswered.argtypes = [c_void_p, c_uint32]
+    lib.patience_answered.argtypes = lib.patience_free.argtypes = [c_void_p]
+    p = lib.patience_new()
+    begin = 2**32 - 20000  # the clock wraps around
+    def starts(seconds, since): return [t for t in range(0, seconds * 1000, 2500) if lib.patience_unanswered(p, (since + t) % 2**32)]
+    assert not lib.patience_unanswered(p, begin)  # one missed answer is no reason
+    lib.patience_answered(p)
+    found = starts(400, begin)
+    gaps = [b - a for a, b in zip(found, found[1:])]
+    assert found[0] == 2500 and gaps[:4] == [5000, 10000, 20000, 40000] and set(gaps[4:]) == {60000}, found
+    lib.patience_answered(p)
+    assert starts(5, begin) == [2500]
+    lib.patience_free(p)
 
 def test_filter():
     r = ready()

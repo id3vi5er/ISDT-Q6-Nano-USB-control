@@ -4,6 +4,7 @@
 #include <cstring>
 #include "esp_intr_alloc.h"
 #include "esp_log.h"
+#include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
@@ -19,6 +20,11 @@ static QueueHandle_t replies;
 static SemaphoreHandle_t guard; // protects device and the transfers between the two tasks
 static std::atomic<bool> present, inBusy, outBusy, broken, gone;
 static std::atomic<int> arrived{0};
+static std::atomic<bool> again; // restart the port
+static std::atomic<int> failure{-1}; // status of the last failed transfer since the last reply
+static std::atomic<int> restarts{0};
+static std::atomic<uint32_t> restartedAt{0};
+static std::atomic<const char *> reason{""};
 
 static void received(usb_transfer_t *t) {
     inBusy = false;
@@ -30,14 +36,18 @@ static void received(usb_transfer_t *t) {
             inBusy = false;
             broken = true;
         }
-    } else if (t->status != USB_TRANSFER_STATUS_NO_DEVICE && t->status != USB_TRANSFER_STATUS_CANCELED)
+    } else if (t->status != USB_TRANSFER_STATUS_NO_DEVICE && t->status != USB_TRANSFER_STATUS_CANCELED) {
+        failure = t->status;
         broken = true;
+    }
 }
 static void sent(usb_transfer_t *t) {
     outBusy = false;
     if (t->status != USB_TRANSFER_STATUS_COMPLETED && t->status != USB_TRANSFER_STATUS_NO_DEVICE &&
-        t->status != USB_TRANSFER_STATUS_CANCELED)
+        t->status != USB_TRANSFER_STATUS_CANCELED) {
+        failure = t->status;
         broken = true;
+    }
 }
 
 static void event(const usb_host_client_event_msg_t *m, void *) {
@@ -143,6 +153,28 @@ static void repair() {
     vTaskDelay(pdMS_TO_TICKS(100));
 }
 
+// Does what unplugging and plugging in again does. The charger can stop answering while it still looks connected, and
+// only a new USB start brings it back. Its output and a running program are not affected.
+static void restart() {
+    ESP_LOGW(TAG, "restarting the port: %s", reason.load());
+    present = false;
+    if (usb_host_lib_set_root_port_power(false) != ESP_OK)
+        return;
+    for (int i = 0; i < 150 && (device || i < 25); i++) { // the driver reports the charger as unplugged
+        usb_host_client_handle_events(client, pdMS_TO_TICKS(20));
+        if (gone.exchange(false))
+            close();
+    }
+    if (!device)
+        for (int i = 0; i < 30; i++) { // refused until the driver has cleaned up
+            if (usb_host_lib_set_root_port_power(true) == ESP_OK)
+                return;
+            vTaskDelay(pdMS_TO_TICKS(100));
+        }
+    ESP_LOGE(TAG, "the port does not come back, restarting the bridge");
+    esp_restart();
+}
+
 static void clientTask(void *) {
     usb_host_client_config_t c{};
     c.max_num_event_msg = 5;
@@ -152,6 +184,8 @@ static void clientTask(void *) {
         usb_host_client_handle_events(client, pdMS_TO_TICKS(200));
         if (gone.exchange(false))
             close();
+        if (again.exchange(false) && present)
+            restart();
         if (int address = arrived.exchange(0); address && !device)
             open(address);
         if (broken && !gone)
@@ -181,6 +215,14 @@ void usbStart() {
 
 bool usbPresent() { return present; }
 
+void usbRestart(const char *why) {
+    reason = why ? why : outBusy ? "Lader nimmt nichts mehr an" : failure >= 0 ? "Übertragungsfehler" : "keine Antwort";
+    restartedAt = millis();
+    restarts++;
+    again = true;
+}
+UsbRestarts usbRestarts() { return {restarts, millis() - restartedAt, reason}; }
+
 bool usbExchange(void *, const uint8_t *report, uint8_t *reply, int timeoutMs) {
     xQueueReset(replies); // a late reply to an earlier question
     xSemaphoreTake(guard, portMAX_DELAY);
@@ -197,5 +239,8 @@ bool usbExchange(void *, const uint8_t *report, uint8_t *reply, int timeoutMs) {
         vTaskDelay(pdMS_TO_TICKS(50));
         return false;
     }
-    return xQueueReceive(replies, reply, pdMS_TO_TICKS(timeoutMs)) == pdTRUE;
+    ok = xQueueReceive(replies, reply, pdMS_TO_TICKS(timeoutMs)) == pdTRUE;
+    if (ok)
+        failure = -1;
+    return ok;
 }

@@ -7,6 +7,10 @@ static const char *hold(std::string t) { return (held = std::move(t)).c_str(); }
 static const Bridge bridge{"a1b2c3", "192.168.1.50", -61, 1};
 
 extern "C" {
+Patience *patience_new() { return new Patience; }
+void patience_free(Patience *p) { delete p; }
+void patience_answered(Patience *p) { p->answered(); }
+int patience_unanswered(Patience *p, uint32_t now) { return p->unanswered(now); }
 Core *core_new(Core::Exchange f) { return new Core(f, nullptr); }
 void core_free(Core *c) { delete c; }
 int core_attach(Core *c, uint32_t now) { return c->attach(now); }

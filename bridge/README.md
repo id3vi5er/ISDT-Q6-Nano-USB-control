@@ -59,6 +59,8 @@ The bridge reads the cells every 30 seconds while a battery program runs, once a
 
 If Wi-Fi, the broker or the bridge fails, **the output stays as it is**. Commands sent while the charger is not connected are dropped, and so are commands stored in the broker.
 
+Sometimes the charger stops answering although it is plugged in, until its USB connection starts anew. The bridge then restarts its USB port, which has the same effect as unplugging the cable. A running program goes on meanwhile. The settings page counts these restarts, names the last reason and has a button to do it by hand.
+
 ## Q6 Control
 
 Choose **Connection…** and enter `q6-bridge.local` or the IP address. For one run only: `Q6-Control --bridge q6-bridge.local`. Up to three programs can be connected. The bridge gives every command its own number, so a program notices if somebody else replaced its command.

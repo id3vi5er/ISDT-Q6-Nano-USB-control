@@ -35,6 +35,7 @@ static void show(const q6::State &s) {
 
 static void chargerTask(void *) {
     static q6::Core core(usbExchange, nullptr);
+    static q6::Patience patience;
     uint32_t retry = millis(), shownAt = 0;
     for (;;) {
         const uint32_t now = millis();
@@ -42,7 +43,13 @@ static void chargerTask(void *) {
         if (was && !usbPresent())
             core.detach("USB-Verbindung zum Lader getrennt");
         else if (!was && usbPresent() && int32_t(now - retry) >= 0) {
-            core.attach(now);
+            // The model is known as soon as anything answers, also the boot loader or an unsupported firmware.
+            if (core.attach(now) || !core.state().model.empty())
+                patience.answered();
+            else if (patience.unanswered(millis())) {
+                usbRestart();
+                core.detach((std::string("USB neu gestartet: ") + usbRestarts().why + ". Der Ausgang kann noch an sein").c_str());
+            }
             retry = millis() + 2000;
         }
         Request r;

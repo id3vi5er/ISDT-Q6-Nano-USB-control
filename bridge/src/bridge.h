@@ -19,6 +19,13 @@ uint32_t millis();
 // usb_link.cpp
 void usbStart();
 bool usbPresent();
+void usbRestart(const char *why = nullptr); // as if unplugged and plugged in again. Without a reason it names what it sees
+struct UsbRestarts {
+    int count;
+    uint32_t ago; // ms
+    const char *why;
+};
+UsbRestarts usbRestarts();
 bool usbExchange(void *, const uint8_t *out, uint8_t *in, int timeoutMs);
 
 // apps.cpp: Q6-Control over TCP

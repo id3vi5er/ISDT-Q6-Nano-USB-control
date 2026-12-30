@@ -60,6 +60,24 @@ struct State {
     double mAh = 0, Wh = 0; // computed here since the last start
 };
 
+// Decides when a charger that is plugged in but does not answer needs a new USB start.
+class Patience {
+    int silent = 0, tries = 0;
+    uint32_t last = 0;
+
+  public:
+    void answered() { silent = tries = 0; }
+    // After every failed attempt to connect. True: restart the port now.
+    bool unanswered(uint32_t now) {
+        if (++silent < 2 || (tries && now - last < std::min(5000u << std::min(tries - 1, 4), 60000u)))
+            return false;
+        silent = 0;
+        tries++;
+        last = now;
+        return true;
+    }
+};
+
 class Core {
   public:
     // Sends one report and waits for the reply. False if there was none.

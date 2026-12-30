@@ -158,9 +158,14 @@ static esp_err_t page(httpd_req_t *r) {
         row("Eingang", q6::volts(s.input, 2));
         row("Ausgang", q6::volts(s.output, 2));
     }
+    if (const UsbRestarts u = usbRestarts(); u.count)
+        row("USB-Neustarts", std::to_string(u.count) + ", zuletzt vor " + std::to_string(u.ago / 60000) + " min: " + u.why);
     row("MQTT", settings.host.empty() ? "nicht eingerichtet" : mqttUp() ? "verbunden" : "nicht verbunden");
     row("Q6-Control", appCount() ? "verbunden" : "nicht verbunden");
-    t += "</table><h2>Einstellungen</h2><form method=post action=/save>";
+    t += "</table>";
+    if (usbPresent())
+        t += "<form method=post action=/usb><button>USB neu starten</button></form>";
+    t += "<h2>Einstellungen</h2><form method=post action=/save>";
     input("ssid", "WLAN-Name", settings.ssid, "maxlength=32 required");
     // Stored passwords never leave the bridge.
     input("password", "WLAN-Passwort", "", settings.password.empty() ? "type=password maxlength=63" : "type=password maxlength=63 placeholder='unverändert'");
@@ -179,12 +184,26 @@ static esp_err_t status(httpd_req_t *r) {
     return httpd_resp_send(r, t.data(), t.size());
 }
 
-static esp_err_t save(httpd_req_t *r) {
-    // Other web pages must not change the settings through the visitor's browser.
+// Other web pages must not change anything through the visitor's browser.
+static bool foreign(httpd_req_t *r) {
     char origin[96] = "", host[80] = "";
     httpd_req_get_hdr_value_str(r, "Host", host, sizeof host);
-    if (httpd_req_get_hdr_value_len(r, "Origin") &&
-        (httpd_req_get_hdr_value_str(r, "Origin", origin, sizeof origin) != ESP_OK || std::string("http://") + host != origin))
+    return httpd_req_get_hdr_value_len(r, "Origin") &&
+           (httpd_req_get_hdr_value_str(r, "Origin", origin, sizeof origin) != ESP_OK || std::string("http://") + host != origin);
+}
+
+static esp_err_t usb(httpd_req_t *r) {
+    if (foreign(r))
+        return httpd_resp_send_err(r, HTTPD_403_FORBIDDEN, "Falsche Herkunft");
+    if (usbPresent())
+        usbRestart("von Hand");
+    httpd_resp_set_status(r, "303 See Other");
+    httpd_resp_set_hdr(r, "Location", "/");
+    return httpd_resp_send(r, nullptr, 0);
+}
+
+static esp_err_t save(httpd_req_t *r) {
+    if (foreign(r))
         return httpd_resp_send_err(r, HTTPD_403_FORBIDDEN, "Falsche Herkunft");
     if (r->content_len < 1 || r->content_len > 2000)
         return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "Ungültig");
@@ -285,6 +304,6 @@ void netStart() {
     h.max_open_sockets = 4;
     if (httpd_start(&server, &h) == ESP_OK)
         for (const httpd_uri_t &u : {httpd_uri_t{"/", HTTP_GET, page, nullptr}, httpd_uri_t{"/status", HTTP_GET, status, nullptr},
-                                     httpd_uri_t{"/save", HTTP_POST, save, nullptr}})
+                                     httpd_uri_t{"/save", HTTP_POST, save, nullptr}, httpd_uri_t{"/usb", HTTP_POST, usb, nullptr}})
             httpd_register_uri_handler(server, &u);
 }
